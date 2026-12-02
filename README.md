@@ -2,19 +2,20 @@
 
 > **Live Application:** [lastplate-production.up.railway.app](https://lastplate-production.up.railway.app/)
 
-A hyper-local, AI-assisted surplus-food marketplace connecting neighborhood bakeries, cafes, and markets with local eaters to rescue unsold fresh food at up to 70% off.
+A multi-tenant, AI-assisted surplus-food marketplace connecting neighbourhood bakeries, cafés, and multi-location food merchants with local eaters to rescue unsold fresh food before closing.
 
-## What the app does
+## Enterprise Architecture & Capabilities
 
-1. A shop enters what remains at closing, pickup time, price context, and ingredient details.
-2. An OpenAI Responses API request drafts a listing title, description, suggested price, and tags.
-3. The seller reviews and edits that draft before publishing.
-4. A shopper describes what they want in plain language and the app recommends matching listings from the live menu.
-5. A buyer completes a PayPal Sandbox checkout and receives a pickup code.
+- **Modular Backend (`src/`):** Layered Express + SQLite (`better-sqlite3` WAL) architecture with Zod-validated environment configuration, versioned database migrations (`schema_migrations`), persistent SQLite session storage (`sessions`), and graceful `SIGTERM`/`SIGINT` shutdown.
+- **Multi-Tenancy & RBAC:** Organizations, multiple store locations (`stores`), and scoped team roles (`owner`, `manager`, `cashier`, plus `platform_admin`) enforced at the API layer and surfaced in the Enterprise Merchant Console.
+- **Transactional Order Engine:** Atomic inventory reservations, `Idempotency-Key` request replay protection, PayPal Sandbox/Live checkout capture with automatic rollback, background TTL expiration of abandoned checkouts, pickup-code verification, and CSV export with formula-injection protection.
+- **Security & Compliance:** Brute-force account lockout after 5 failed logins, CSP/HSTS/security headers, cross-origin state-change protection, tiered rate limiting, scoped POS API keys (`lp_live_...`), HMAC-SHA256 signed outbound webhooks, and an immutable organization audit log (`audit_logs`).
+- **Observability & API Docs:** `X-Request-Id` correlation, structured JSON logs with secret redaction, `/api/health/live` & `/api/health/ready` probes, Prometheus & JSON metrics at `/api/metrics`, and OpenAPI 3.1 docs at `/api/docs`.
+- **AI Listing & Discovery:** OpenAI Responses API (with Chat Completions and local ranking fallbacks), structured JSON outputs, active-inventory filtering, and allergy safety guards.
 
 ## Run locally
 
-Requires Node.js 20 or newer.
+Requires Node.js 20 or newer (Node 22 recommended).
 
 ```bash
 cp .env.example .env
@@ -23,7 +24,20 @@ npm install
 npm start
 ```
 
-Then open http://localhost:3000.
+Then open:
+- **Marketplace & Merchant Console:** http://localhost:3000
+- **Interactive API Docs:** http://localhost:3000/api/docs
+- **Readiness Probe:** http://localhost:3000/api/health/ready
+
+### Demo Merchant Accounts (Local Seed)
+- **Owner (multi-store):** `shop@morrowandrye.com` / `password123`
+- **Cashier (store-scoped POS):** `cashier@morrowandrye.com` / `password123`
+
+## Testing
+
+```bash
+npm test
+```
 
 ## Environment variables
 
@@ -32,21 +46,19 @@ OPENAI_API_KEY=your_openai_api_key
 OPENAI_MODEL=gpt-4o-mini
 PAYPAL_CLIENT_ID=your_paypal_sandbox_client_id
 PAYPAL_CLIENT_SECRET=your_paypal_sandbox_secret
+PAYPAL_ENV=sandbox
 CURRENCY=CAD
 PORT=3000
+DATABASE_PATH=./lastplate.db
 SESSION_SECRET=a-long-random-secret
+LOG_LEVEL=info
+ORDER_RESERVATION_TTL_MINUTES=15
+TRUST_PROXY=false
 ```
 
-- `OPENAI_API_KEY` is required for the real AI draft and recommendation flow.
-- `PAYPAL_CLIENT_ID` and `PAYPAL_CLIENT_SECRET` are required for real PayPal Sandbox checkout.
+- `OPENAI_API_KEY` is optional; without it, local deterministic drafting and query ranking fallbacks are used.
+- `PAYPAL_CLIENT_ID` and `PAYPAL_CLIENT_SECRET` are optional; without them, instant demo reservations are used.
 - Keep `.env` private and do not commit it to Git.
-
-## Notes
-
-- The app reads `.env` automatically when it starts.
-- AI output is structured with the OpenAI Responses API and validated before being used.
-- Recommendations are filtered against the currently active listings before being returned to the client.
-- Seller and buyer flows are still intended for local demo use unless you add the required credentials and test the full flow in your environment.
 
 ## License
 

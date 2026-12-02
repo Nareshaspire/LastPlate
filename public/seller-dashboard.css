@@ -184,3 +184,122 @@
     margin-top: 8px;
   }
 }
+
+/* Enterprise Console Tabs, Role Badges & Compliance Views */
+.enterprise-role-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #eef5eb;
+  color: #1d3528;
+  border: 1px solid rgba(41, 80, 59, 0.18);
+  font: 700 11px/1.6 var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+.enterprise-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.enterprise-tab {
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 14px;
+  background: var(--paper);
+  color: var(--muted);
+  font: 600 13.5px var(--sans);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.enterprise-tab:hover {
+  border-color: var(--green);
+  color: var(--ink);
+}
+
+.enterprise-tab.active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+
+.enterprise-panel.hidden {
+  display: none;
+}
+
+.enterprise-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 18px;
+  background: var(--paper);
+  margin-bottom: 18px;
+  box-shadow: var(--shadow-xs);
+}
+
+.enterprise-card h4 {
+  margin: 0 0 8px;
+  font: 700 16px var(--display);
+}
+
+.enterprise-secret-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #eef5eb;
+  border: 1px solid rgba(41, 80, 59, 0.24);
+  font-size: 13px;
+}
+
+.enterprise-secret-box code {
+  display: block;
+  margin-top: 6px;
+  padding: 8px 10px;
+  background: #fff;
+  border-radius: 8px;
+  font-family: ui-monospace, monospace;
+  word-break: break-all;
+  color: #19241f;
+  font-weight: 700;
+}
+
+.audit-log-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  font-size: 13px;
+}
+
+.audit-action-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f2f4ee;
+  color: #29503b;
+  font: 700 11.5px ui-monospace, monospace;
+}
+
+.enterprise-inline-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.enterprise-inline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}

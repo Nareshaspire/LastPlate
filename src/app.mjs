@@ -1,0 +1,178 @@
+import express from 'express';
+import session from 'express-session';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { loadConfig } from './config/env.mjs';
+import { createDatabase } from './db/client.mjs';
+import { runMigrations } from './db/migrations.mjs';
+import { seedDatabase } from './db/seed.mjs';
+import { SqliteSessionStore } from './db/session-store.mjs';
+import { AppError } from './lib/errors.mjs';
+import { createLogger } from './lib/logger.mjs';
+import { createMetrics } from './lib/metrics.mjs';
+import { createAuthMiddleware } from './middleware/auth.mjs';
+import { createIdempotencyMiddleware } from './middleware/idempotency.mjs';
+import { createRequestContextMiddleware } from './middleware/request-context.mjs';
+import {
+  createOriginGuardMiddleware,
+  createRateLimiter,
+  createSecurityHeadersMiddleware
+} from './middleware/security.mjs';
+import { createAdminRoutes } from './routes/admin.routes.mjs';
+import { createAiRoutes } from './routes/ai.routes.mjs';
+import { createAuthRoutes } from './routes/auth.routes.mjs';
+import { createDocsRoutes } from './routes/docs.routes.mjs';
+import { createHealthRoutes } from './routes/health.routes.mjs';
+import { createListingRoutes } from './routes/listings.routes.mjs';
+import { createOrderRoutes } from './routes/orders.routes.mjs';
+import { createOrgRoutes } from './routes/org.routes.mjs';
+import { createAiService } from './services/ai.service.mjs';
+import { createAnalyticsService } from './services/analytics.service.mjs';
+import { createAuditService } from './services/audit.service.mjs';
+import { createAuthService } from './services/auth.service.mjs';
+import { createListingService } from './services/listing.service.mjs';
+import { createOrderService } from './services/order.service.mjs';
+import { createOrgService } from './services/org.service.mjs';
+import { createWebhookService } from './services/webhook.service.mjs';
+
+export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
+  const config = loadConfig(configOverrides);
+  const logger = createLogger(config.isTest && !configOverrides.LOG_LEVEL ? 'error' : config.logLevel);
+  const metrics = createMetrics();
+
+  if (config.isProduction && config.usingDefaultSessionSecret) {
+    logger.warn('default_session_secret_in_production', {
+      recommendation: 'Set a strong SESSION_SECRET environment variable in production.'
+    });
+  }
+
+  const db = createDatabase(config.databasePath);
+  runMigrations(db);
+  if (!skipSeed) {
+    seedDatabase(db);
+  }
+
+  const sessionStore = new SqliteSessionStore(db);
+
+  const auditService = createAuditService({ db, logger });
+  const webhookService = createWebhookService({ db, logger, metrics });
+  const authService = createAuthService({ db, audit: auditService, metrics });
+  const listingService = createListingService({ db, audit: auditService, webhooks: webhookService });
+  const orderService = createOrderService({
+    db,
+    config,
+    audit: auditService,
+    webhooks: webhookService,
+    logger,
+    metrics
+  });
+  const aiService = createAiService({ db, config, logger, metrics });
+  const orgService = createOrgService({ db, audit: auditService });
+  const analyticsService = createAnalyticsService({ db });
+
+  const authMiddleware = createAuthMiddleware({ db });
+  const idempotency = createIdempotencyMiddleware({ db });
+  const authLimiter = createRateLimiter({ maxRequests: config.isTest ? 500 : 25, windowMs: 60000, keyPrefix: 'auth' });
+  const aiLimiter = createRateLimiter({ maxRequests: config.isTest ? 500 : 30, windowMs: 60000, keyPrefix: 'ai' });
+  const apiLimiter = createRateLimiter({ maxRequests: config.isTest ? 2000 : 180, windowMs: 60000, keyPrefix: 'api' });
+
+  const app = express();
+  app.disable('x-powered-by');
+  if (config.trustProxy !== false) {
+    app.set('trust proxy', config.trustProxy);
+  }
+
+  app.use(createRequestContextMiddleware({ logger, metrics }));
+  app.use(createSecurityHeadersMiddleware(config));
+  app.use(express.json({ limit: '1mb' }));
+  app.use(session({
+    store: sessionStore,
+    secret: config.sessionSecrets,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      sameSite: 'lax',
+      httpOnly: true,
+      secure: config.isProduction ? 'auto' : false,
+      maxAge: 1000 * 60 * 60 * 24 * 7
+    }
+  }));
+  app.use(authMiddleware.resolveAuth);
+  app.use('/api', apiLimiter);
+  app.use('/api', createOriginGuardMiddleware());
+
+  app.use('/api', createHealthRoutes({ db, config, metrics }));
+  app.use('/api/docs', createDocsRoutes());
+  app.use('/api/auth', createAuthRoutes({ authService, authMiddleware, authLimiter }));
+  app.use('/api', createListingRoutes({ listingService, authMiddleware }));
+  app.use('/api', createOrderRoutes({ orderService, authMiddleware, idempotency }));
+  app.use('/api/ai', createAiRoutes({ aiService, config, aiLimiter }));
+  app.use('/api/org', createOrgRoutes({ orgService, analyticsService, auditService, authMiddleware }));
+  app.use('/api/admin', createAdminRoutes({ db, analyticsService, auditService, authMiddleware }));
+
+  // Unknown API routes return structured 404 JSON instead of index.html
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.', code: 'NOT_FOUND' });
+  });
+
+  app.use(express.static(config.publicDir));
+  app.get(/^(?!\/api).+/, (_req, res) => {
+    res.sendFile(join(config.publicDir, 'index.html'));
+  });
+
+  app.use((error, req, res, _next) => {
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({
+        error: error.errors[0]?.message || 'Invalid request.',
+        code: 'VALIDATION_ERROR',
+        details: error.errors,
+        requestId: req.requestId
+      });
+    }
+    if (error instanceof AppError) {
+      return res.status(error.statusCode).json({
+        error: error.message,
+        code: error.code,
+        ...(error.details ? { details: error.details } : {}),
+        requestId: req.requestId
+      });
+    }
+    logger.error('unhandled_server_error', { error, path: req.originalUrl });
+    return res.status(500).json({
+      error: 'Something went wrong.',
+      code: 'INTERNAL_ERROR',
+      requestId: req.requestId
+    });
+  });
+
+  const expiryInterval = setInterval(() => {
+    try {
+      const expired = orderService.expireStaleOrders();
+      if (expired > 0) {
+        logger.info('expired_stale_orders', { count: expired });
+      }
+    } catch (error) {
+      logger.warn('order_expiry_sweep_failed', { error });
+    }
+  }, 60 * 1000);
+  expiryInterval.unref?.();
+
+  function closeResources() {
+    clearInterval(expiryInterval);
+    sessionStore.close();
+    try {
+      db.close();
+    } catch {
+      // ignore if already closed
+    }
+  }
+
+  app.locals.config = config;
+  app.locals.db = db;
+  app.locals.logger = logger;
+  app.locals.metrics = metrics;
+  app.locals.orderService = orderService;
+  app.locals.closeResources = closeResources;
+
+  return { app, db, config, logger, metrics, orderService, closeResources };
+}

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lastplate-cache-v1';
+const CACHE_NAME = 'lastplate-cache-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -39,6 +39,12 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
+  // Only intercept same-origin GET requests; let cross-origin images, fonts, scripts, and map tiles
+  // load directly under their own CSP directives (img-src, style-src, script-src) instead of connect-src.
+  if (request.method !== 'GET' || url.origin !== self.location.origin) {
+    return;
+  }
+
   // For API calls, try network first, fallback to offline response if applicable
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(
@@ -63,7 +69,7 @@ self.addEventListener('fetch', (event) => {
           });
         }
         return networkResponse;
-      }).catch(() => cachedResponse);
+      }).catch(() => cachedResponse || Response.error());
 
       return cachedResponse || fetchPromise;
     })

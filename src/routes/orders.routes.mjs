@@ -6,12 +6,26 @@ const captureOrderSchema = z.object({
   checkoutToken: z.string().trim().min(1, 'A valid checkout token is required to capture this order.').max(256)
 });
 
+function optionalClientId(req) {
+  const raw = typeof req.headers['x-client-id'] === 'string' ? req.headers['x-client-id'].trim() : '';
+  return /^[a-zA-Z0-9_-]{12,128}$/.test(raw) ? raw : null;
+}
+
 export function createOrderRoutes({ orderService, authMiddleware, idempotency }) {
   const router = Router();
 
+  router.get('/orders/mine', (req, res, next) => {
+    try {
+      const orders = orderService.listForBuyerClient(req.headers['x-client-id']);
+      res.json({ orders });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.post('/orders', idempotency, (req, res, next) => {
     try {
-      const order = orderService.createDirectOrder(req.body, req.headers['idempotency-key'] || null);
+      const order = orderService.createDirectOrder(req.body, req.headers['idempotency-key'] || null, optionalClientId(req));
       res.status(201).json({ order });
     } catch (error) {
       next(error);
@@ -20,7 +34,7 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
 
   router.post('/orders/create', idempotency, async (req, res, next) => {
     try {
-      const result = await orderService.initiateCheckout(req.body, req.headers['idempotency-key'] || null);
+      const result = await orderService.initiateCheckout(req.body, req.headers['idempotency-key'] || null, optionalClientId(req));
       res.json(result);
     } catch (error) {
       next(error);

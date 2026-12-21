@@ -242,6 +242,32 @@ const MIGRATIONS = [
           .run(orgId, store.id, user.id);
       }
     }
+  },
+  {
+    version: 3,
+    name: 'buyer_persistence_and_webhook_retries',
+    up(db) {
+      addColumnIfMissing(db, 'orders', 'buyer_client_id', 'TEXT');
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_orders_buyer_client_id ON orders(buyer_client_id, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS buyer_subscriptions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          client_id TEXT NOT NULL,
+          shop_name TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(client_id, shop_name)
+        );
+        CREATE INDEX IF NOT EXISTS idx_buyer_subscriptions_client ON buyer_subscriptions(client_id);
+      `);
+
+      addColumnIfMissing(db, 'webhook_deliveries', 'attempt', 'INTEGER NOT NULL DEFAULT 1');
+      addColumnIfMissing(db, 'webhook_deliveries', 'status', "TEXT NOT NULL DEFAULT 'delivered'");
+      addColumnIfMissing(db, 'webhook_deliveries', 'next_retry_at', 'TEXT');
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_retry ON webhook_deliveries(status, next_retry_at);
+      `);
+    }
   }
 ];
 

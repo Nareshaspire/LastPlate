@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-export function createOrgRoutes({ orgService, analyticsService, auditService, authMiddleware }) {
+export function createOrgRoutes({ orgService, analyticsService, auditService, webhookService, authMiddleware }) {
   const router = Router();
 
   router.get('/', authMiddleware.requirePermission('org:read'), (req, res, next) => {
@@ -147,6 +147,24 @@ export function createOrgRoutes({ orgService, analyticsService, auditService, au
   router.delete('/webhooks/:id', authMiddleware.requirePermission('webhooks:manage'), (req, res, next) => {
     try {
       res.json(orgService.deleteWebhook(req.auth, req.params.id));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/webhooks/:id/deliveries', authMiddleware.requirePermission('webhooks:manage'), (req, res, next) => {
+    try {
+      const deliveries = webhookService.listDeliveries(req.auth.activeOrg.id, req.params.id, { limit: req.query.limit });
+      res.json({ deliveries });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/webhooks/:id/deliveries/:deliveryId/retry', authMiddleware.requirePermission('webhooks:manage'), async (req, res, next) => {
+    try {
+      const delivery = await webhookService.retryDelivery(req.auth.activeOrg.id, req.params.id, req.params.deliveryId);
+      res.json({ delivery });
     } catch (error) {
       next(error);
     }

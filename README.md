@@ -35,11 +35,13 @@ Demo seeding is automatically skipped when `NODE_ENV=production`.
 - **Owner (multi-store):** `shop@morrowandrye.com` / `password123`
 - **Cashier (store-scoped POS):** `cashier@morrowandrye.com` / `password123`
 
-## Testing
+## Testing & Operations CLI
 
 ```bash
 npm ci
 npm test
+npm run admin:promote -- owner@example.com   # grant platform_admin (add --revoke to remove)
+npm run db:backup -- ./backups/snap.db      # hot online-safe SQLite backup + integrity check
 ```
 
 ## Environment variables

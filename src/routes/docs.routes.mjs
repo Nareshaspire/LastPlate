@@ -293,6 +293,14 @@ const openApiSpec = {
         responses: { 200: { description: 'Merchant listings' }, 401: errorResponse, 403: errorResponse }
       }
     },
+    '/orders/mine': {
+      get: {
+        summary: 'List server-persisted pickup orders for the caller X-Client-Id',
+        tags: ['Checkout'],
+        parameters: [{ name: 'X-Client-Id', in: 'header', required: true, schema: { type: 'string', minLength: 12, maxLength: 128 } }],
+        responses: { 200: { description: 'Buyer order history' }, 400: errorResponse }
+      }
+    },
     '/orders': {
       post: {
         summary: 'Create a direct reservation order (supports Idempotency-Key)',
@@ -487,6 +495,26 @@ const openApiSpec = {
         responses: { 200: { description: 'Matched bundles' }, 400: errorResponse }
       }
     },
+    '/alerts': {
+      get: {
+        summary: 'List persisted drop-alert shop subscriptions for X-Client-Id',
+        tags: ['Marketplace'],
+        parameters: [{ name: 'X-Client-Id', in: 'header', required: true, schema: { type: 'string', minLength: 12, maxLength: 128 } }],
+        responses: { 200: { description: 'Subscribed shops' }, 400: errorResponse }
+      },
+      post: {
+        summary: 'Subscribe X-Client-Id to drop alerts for a shop',
+        tags: ['Marketplace'],
+        parameters: [{ name: 'X-Client-Id', in: 'header', required: true, schema: { type: 'string', minLength: 12, maxLength: 128 } }],
+        responses: { 201: { description: 'Subscription saved' }, 400: errorResponse }
+      },
+      delete: {
+        summary: 'Remove a shop drop-alert subscription for X-Client-Id',
+        tags: ['Marketplace'],
+        parameters: [{ name: 'X-Client-Id', in: 'header', required: true, schema: { type: 'string', minLength: 12, maxLength: 128 } }],
+        responses: { 200: { description: 'Subscription removed' }, 400: errorResponse }
+      }
+    },
     '/org': {
       get: {
         summary: 'Organization summary, stores, and permissions',
@@ -620,6 +648,24 @@ const openApiSpec = {
         security: authSecurity,
         parameters: [idParam],
         responses: { 200: { description: 'Webhook deleted' }, 403: errorResponse, 404: errorResponse }
+      }
+    },
+    '/org/webhooks/{id}/deliveries': {
+      get: {
+        summary: 'Inspect outbound webhook delivery history and retry status',
+        tags: ['Integrations'],
+        security: authSecurity,
+        parameters: [idParam, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200 } }],
+        responses: { 200: { description: 'Delivery history' }, 403: errorResponse, 404: errorResponse }
+      }
+    },
+    '/org/webhooks/{id}/deliveries/{deliveryId}/retry': {
+      post: {
+        summary: 'Manually retry a webhook delivery (enforces SSRF guard & redirect: error)',
+        tags: ['Integrations'],
+        security: authSecurity,
+        parameters: [idParam, { name: 'deliveryId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        responses: { 200: { description: 'Retry result' }, 403: errorResponse, 404: errorResponse }
       }
     },
     '/admin/overview': {

@@ -1,12 +1,19 @@
-const CACHE_NAME = 'lastplate-cache-v2';
+const CACHE_NAME = 'lastplate-cache-v3';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
+  '/flyer.html',
+  '/flyer.js',
   '/styles.css',
   '/hackathon.css',
   '/recommendation.css',
   '/seller-dashboard.css',
   '/app.js',
+  '/js/utils.js',
+  '/js/effects.js',
+  '/js/qr.js',
+  '/js/storage.js',
+  '/js/scanner.js',
   '/manifest.json',
   '/favicon.png',
   '/favicon-32.png',

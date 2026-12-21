@@ -120,7 +120,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     `).get(orderId);
   }
 
-  function reserveInventory({ listingId, quantity, buyerName = 'Guest', status = 'reserved', idempotencyKey = null, expiresAt = null }) {
+  function reserveInventory({ listingId, quantity, buyerName = 'Guest', buyerClientId = null, status = 'reserved', idempotencyKey = null, expiresAt = null }) {
     const pickupCode = generatePickupCode();
     const now = new Date().toISOString();
 
@@ -141,17 +141,18 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
       const total = Number(listing.price) * quantity;
       const inserted = db.prepare(`
         INSERT INTO orders (
-          listing_id, seller_id, organization_id, store_id, buyer_name,
+          listing_id, seller_id, organization_id, store_id, buyer_name, buyer_client_id,
           quantity, total, status, pickup_code,
           listing_title_snapshot, pickup_by_snapshot, address_snapshot,
           idempotency_key, expires_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         listing.id,
         listing.seller_id,
         listing.organization_id || null,
         listing.store_id || null,
         buyerName || 'Guest',
+        buyerClientId || null,
         quantity,
         total,
         status,
@@ -188,12 +189,13 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     })();
   }
 
-  function createDirectOrder(payload, idempotencyKey = null) {
+  function createDirectOrder(payload, idempotencyKey = null, buyerClientId = null) {
     const input = createOrderSchema.parse(payload || {});
     const order = reserveInventory({
       listingId: input.listingId,
       quantity: input.quantity,
       buyerName: input.buyerName,
+      buyerClientId,
       status: 'reserved',
       idempotencyKey
     });
@@ -209,7 +211,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     return order;
   }
 
-  async function initiateCheckout(payload, idempotencyKey = null) {
+  async function initiateCheckout(payload, idempotencyKey = null, buyerClientId = null) {
     const input = createOrderSchema.parse({
       ...(payload || {}),
       buyerName: payload?.buyerName || 'Guest'
@@ -224,6 +226,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
       listingId: input.listingId,
       quantity: input.quantity,
       buyerName: input.buyerName,
+      buyerClientId,
       status: initialStatus,
       idempotencyKey,
       expiresAt
@@ -553,10 +556,36 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     return expiredCount;
   }
 
+  function listForBuyerClient(rawClientId) {
+    const clientId = String(rawClientId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{12,128}$/.test(clientId)) {
+      throw new ValidationError('Valid X-Client-Id header is required.');
+    }
+    const rows = db.prepare(`
+      SELECT o.*, l.title AS listing_title, l.pickup_by, l.address,
+             COALESCE(org.name, u.name) AS shop_name, s.name AS store_name
+      FROM orders o
+      JOIN listings l ON l.id = o.listing_id
+      JOIN users u ON u.id = o.seller_id
+      LEFT JOIN organizations org ON org.id = o.organization_id
+      LEFT JOIN stores s ON s.id = o.store_id
+      WHERE o.buyer_client_id = ? AND o.status != 'created'
+      ORDER BY o.created_at DESC
+      LIMIT 30
+    `).all(clientId);
+
+    return rows.map((row) => ({
+      ...formatOrder(row),
+      shop: row.shop_name || row.store_name || 'Local shop',
+      demo: !row.paypal_order_id
+    }));
+  }
+
   return {
     createDirectOrder,
     initiateCheckout,
     captureCheckout,
+    listForBuyerClient,
     listForOrganization,
     updateStatus,
     verifyPickupCode,

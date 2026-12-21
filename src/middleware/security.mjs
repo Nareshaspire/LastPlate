@@ -55,7 +55,7 @@ export function createOriginGuardMiddleware() {
   };
 }
 
-export function createRateLimiter({ maxRequests = 60, windowMs = 60000, keyPrefix = 'global' } = {}) {
+export function createMemoryRateLimitStore({ windowMs = 60000 } = {}) {
   const buckets = new Map();
 
   const cleanup = setInterval(() => {
@@ -66,28 +66,42 @@ export function createRateLimiter({ maxRequests = 60, windowMs = 60000, keyPrefi
   }, Math.max(windowMs, 30000));
   cleanup.unref?.();
 
-  return (req, res, next) => {
-    const ip = req.ip || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown';
-    const key = `${keyPrefix}:${ip}`;
-    const now = Date.now();
-    let client = buckets.get(key);
-
-    if (!client || now > client.resetTime) {
-      client = { count: 0, resetTime: now + windowMs };
-      buckets.set(key, client);
+  return {
+    increment(key, ttlMs = windowMs) {
+      const now = Date.now();
+      let entry = buckets.get(key);
+      if (!entry || now > entry.resetTime) {
+        entry = { count: 0, resetTime: now + ttlMs };
+        buckets.set(key, entry);
+      }
+      entry.count += 1;
+      return { count: entry.count, resetTime: entry.resetTime };
     }
+  };
+}
 
-    client.count += 1;
+export function createRateLimiter({ maxRequests = 60, windowMs = 60000, keyPrefix = 'global', store = null } = {}) {
+  const activeStore = store || createMemoryRateLimitStore({ windowMs });
 
-    const remaining = Math.max(0, maxRequests - client.count);
-    const resetSeconds = Math.ceil((client.resetTime - now) / 1000);
-    res.setHeader('RateLimit-Limit', String(maxRequests));
-    res.setHeader('RateLimit-Remaining', String(remaining));
-    res.setHeader('RateLimit-Reset', String(resetSeconds));
+  return async (req, res, next) => {
+    try {
+      const ip = req.ip || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown';
+      const key = `${keyPrefix}:${ip}`;
+      const now = Date.now();
+      const { count, resetTime } = await activeStore.increment(key, windowMs);
 
-    if (client.count > maxRequests) {
-      return next(new RateLimitError());
+      const remaining = Math.max(0, maxRequests - count);
+      const resetSeconds = Math.ceil((resetTime - now) / 1000);
+      res.setHeader('RateLimit-Limit', String(maxRequests));
+      res.setHeader('RateLimit-Remaining', String(remaining));
+      res.setHeader('RateLimit-Reset', String(resetSeconds));
+
+      if (count > maxRequests) {
+        return next(new RateLimitError());
+      }
+      return next();
+    } catch (error) {
+      return next(error);
     }
-    return next();
   };
 }

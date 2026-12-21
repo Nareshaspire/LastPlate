@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "admin:promote": "node scripts/promote-admin.mjs",
+    "db:backup": "node scripts/backup-db.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

@@ -530,7 +530,7 @@ test('Origin guard rejects cross-origin writes; rate limiter returns 429', async
     const req = { ip: '198.51.100.10', headers: {} };
     const results = [];
     for (let i = 0; i < 3; i += 1) {
-      limiter(req, makeRes(), (err) => results.push(err || 'ok'));
+      await limiter(req, makeRes(), (err) => results.push(err || 'ok'));
     }
     assert.equal(results[0], 'ok');
     assert.equal(results[1], 'ok');
@@ -574,11 +574,155 @@ test('XSS regression: single quote in shop name cannot produce inline JS executi
     const listings = await res.json();
     assert.ok(listings.some((l) => l.shop === maliciousName));
 
-    // Confirm public/app.js uses no inline event handlers and escapes shop name into data-favorite-shop
+    // Confirm public/app.js and public/flyer.html use no inline event handlers and escape shop name into data-favorite-shop
     const appJs = readFileSync(join(projectRoot, 'public/app.js'), 'utf8');
+    const flyerHtml = readFileSync(join(projectRoot, 'public/flyer.html'), 'utf8');
+    const indexHtml = readFileSync(join(projectRoot, 'public/index.html'), 'utf8');
     assert.doesNotMatch(appJs, /\bon(click|error|load|change|submit|keydown)=/i);
+    assert.doesNotMatch(flyerHtml, /\bon(click|error|load|change|submit|keydown)=/i);
+    assert.doesNotMatch(flyerHtml, /<script(?![^>]*\bsrc=)[^>]*>/i);
+    assert.doesNotMatch(indexHtml, /\bon(click|error|load|change|submit|keydown)=/i);
     assert.match(appJs, /data-favorite-shop="\$\{escapeHTML\(listing\.shop\)\}"/);
   } finally {
+    await ctx.close();
+  }
+});
+
+test('Server-backed buyer order history (/api/orders/mine) and drop alerts (/api/alerts) isolate by X-Client-Id', async () => {
+  const ctx = await startTestApp();
+  try {
+    const { baseUrl } = ctx;
+    const clientA = 'lp_client_alpha_0001';
+    const clientB = 'lp_client_beta_0002';
+
+    assert.equal((await realFetch(`${baseUrl}/api/orders/mine`)).status, 400);
+    assert.equal((await realFetch(`${baseUrl}/api/alerts`)).status, 400);
+
+    const listings = await (await realFetch(`${baseUrl}/api/listings`)).json();
+    const orderRes = await realFetch(`${baseUrl}/api/orders/create`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-client-id': clientA },
+      body: JSON.stringify({ listingId: listings[0].id, quantity: 1 })
+    });
+    assert.equal(orderRes.status, 200);
+    const created = await orderRes.json();
+
+    const mineA = await (await realFetch(`${baseUrl}/api/orders/mine`, { headers: { 'x-client-id': clientA } })).json();
+    assert.equal(mineA.orders.length, 1);
+    assert.equal(mineA.orders[0].pickupCode, created.pickupCode);
+
+    const mineB = await (await realFetch(`${baseUrl}/api/orders/mine`, { headers: { 'x-client-id': clientB } })).json();
+    assert.equal(mineB.orders.length, 0);
+
+    const addAlert = await realFetch(`${baseUrl}/api/alerts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-client-id': clientA },
+      body: JSON.stringify({ shop: 'Morrow & Rye' })
+    });
+    assert.equal(addAlert.status, 201);
+    assert.deepEqual((await addAlert.json()).shops, ['Morrow & Rye']);
+
+    const alertsB = await (await realFetch(`${baseUrl}/api/alerts`, { headers: { 'x-client-id': clientB } })).json();
+    assert.deepEqual(alertsB.shops, []);
+
+    const delAlert = await realFetch(`${baseUrl}/api/alerts`, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json', 'x-client-id': clientA },
+      body: JSON.stringify({ shop: 'Morrow & Rye' })
+    });
+    assert.equal(delAlert.status, 200);
+    assert.deepEqual((await delAlert.json()).shops, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Webhook deliveries API supports inspection, backoff scheduling, and manual retry; pluggable rate-limit store works', async () => {
+  const ctx = await startTestApp();
+  try {
+    const { baseUrl, instance } = ctx;
+    const signup = await realFetch(`${baseUrl}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Retry Hook Shop', email: 'retryhook@example.com', password: 'Password123!' })
+    });
+    const cookie = extractCookies(signup);
+
+    const hookRes = await realFetch(`${baseUrl}/api/org/webhooks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ url: 'https://93.184.216.34/retry-hook', events: ['listing.created'] })
+    });
+    assert.equal(hookRes.status, 201);
+    const { webhook } = await hookRes.json();
+
+    let calls = 0;
+    globalThis.fetch = async (url, init) => {
+      if (String(url) === 'https://93.184.216.34/retry-hook') {
+        calls += 1;
+        if (calls === 1) return new Response('temp error', { status: 503 });
+        return new Response('recovered', { status: 200 });
+      }
+      return realFetch(url, init);
+    };
+
+    const createListing = await realFetch(`${baseUrl}/api/listings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        title: 'Retry Box',
+        description: 'Tests webhook backoff and manual retry endpoint.',
+        price: 7,
+        quantity: 1,
+        address: '10 Queen St'
+      })
+    });
+    assert.equal(createListing.status, 201);
+
+    const initialDelivery = await waitFor(() =>
+      instance.db.prepare('SELECT * FROM webhook_deliveries WHERE webhook_id = ?').get(webhook.id)
+    );
+    assert.ok(initialDelivery);
+    assert.equal(initialDelivery.status, 'retrying');
+    assert.equal(initialDelivery.attempt, 1);
+    assert.ok(initialDelivery.next_retry_at);
+
+    const listRes = await realFetch(`${baseUrl}/api/org/webhooks/${webhook.id}/deliveries`, {
+      headers: { cookie }
+    });
+    assert.equal(listRes.status, 200);
+    const { deliveries } = await listRes.json();
+    assert.equal(deliveries.length, 1);
+
+    const retryRes = await realFetch(`${baseUrl}/api/org/webhooks/${webhook.id}/deliveries/${initialDelivery.id}/retry`, {
+      method: 'POST',
+      headers: { cookie }
+    });
+    assert.equal(retryRes.status, 200);
+    const retried = (await retryRes.json()).delivery;
+    assert.equal(retried.status, 'delivered');
+    assert.equal(retried.attempt, 2);
+    assert.equal(retried.statusCode, 200);
+
+    // Custom pluggable rate-limit store (e.g. Redis adapter contract)
+    let storeHits = 0;
+    const customStore = {
+      async increment() {
+        storeHits += 1;
+        return { count: storeHits, resetTime: Date.now() + 60_000 };
+      }
+    };
+    const customLimiter = createRateLimiter({ maxRequests: 1, windowMs: 60_000, store: customStore });
+    const req = { ip: '198.51.100.22', headers: {} };
+    const res = { setHeader() {} };
+    let first;
+    let second;
+    await customLimiter(req, res, (e) => { first = e || 'ok'; });
+    await customLimiter(req, res, (e) => { second = e || 'ok'; });
+    assert.equal(first, 'ok');
+    assert.equal(second?.statusCode, 429);
+  } finally {
+    globalThis.fetch = realFetch;
     await ctx.close();
   }
 });

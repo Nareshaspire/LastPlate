@@ -20,6 +20,7 @@ import {
 } from './middleware/security.mjs';
 import { createAdminRoutes } from './routes/admin.routes.mjs';
 import { createAiRoutes } from './routes/ai.routes.mjs';
+import { createAlertsRoutes } from './routes/alerts.routes.mjs';
 import { createAuthRoutes } from './routes/auth.routes.mjs';
 import { createDocsRoutes } from './routes/docs.routes.mjs';
 import { createHealthRoutes } from './routes/health.routes.mjs';
@@ -105,7 +106,8 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
   app.use('/api', createListingRoutes({ listingService, authMiddleware }));
   app.use('/api', createOrderRoutes({ orderService, authMiddleware, idempotency }));
   app.use('/api/ai', createAiRoutes({ aiService, config, aiLimiter, authMiddleware }));
-  app.use('/api/org', createOrgRoutes({ orgService, analyticsService, auditService, authMiddleware }));
+  app.use('/api/alerts', createAlertsRoutes({ db }));
+  app.use('/api/org', createOrgRoutes({ orgService, analyticsService, auditService, webhookService, authMiddleware }));
   app.use('/api/admin', createAdminRoutes({ db, analyticsService, auditService, authMiddleware }));
 
   // Unknown API routes return structured 404 JSON instead of index.html
@@ -153,6 +155,13 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
     } catch (error) {
       logger.warn('order_expiry_sweep_failed', { error });
     }
+    webhookService.processPendingRetries().then((retried) => {
+      if (retried > 0) {
+        logger.info('retried_webhooks', { count: retried });
+      }
+    }).catch((error) => {
+      logger.warn('webhook_retry_sweep_failed', { error });
+    });
   }, 60 * 1000);
   expiryInterval.unref?.();
 

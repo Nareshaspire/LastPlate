@@ -2,13 +2,24 @@ services:
   - type: web
     name: lastplate
     env: node
-    plan: free
+    plan: starter
     region: oregon
-    buildCommand: npm install
+    buildCommand: npm ci --omit=dev
     startCommand: npm start
+    healthCheckPath: /api/health/ready
+    disk:
+      name: lastplate-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DATABASE_PATH
+        value: /var/data/lastplate.db
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: TRUST_PROXY
+        value: "true"
       - key: CURRENCY
         value: CAD
       - key: OPENAI_MODEL

@@ -218,12 +218,21 @@ function applyPostalCodeLocation() {
   notify(`Showing nearby results for ${location.label}.`);
 }
 
-async function api(path, body, method = body ? 'POST' : 'GET') {
+function makeIdempotencyKey(prefix = 'req') {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+async function api(path, body, method = body ? 'POST' : 'GET', extraHeaders = {}) {
   const options = { method };
+  const headers = { ...extraHeaders };
   if (body !== undefined) {
-    options.headers = { 'content-type': 'application/json' };
+    headers['content-type'] = 'application/json';
     options.body = JSON.stringify(body);
   }
+  if (Object.keys(headers).length) options.headers = headers;
   const response = await fetch(path, options);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Something went wrong');
@@ -370,6 +379,10 @@ function initOrUpdateMap(listings) {
       maxZoom: 19,
       attribution: '© OpenStreetMap contributors'
     }).addTo(leafletMap);
+    mapEl.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-open-listing]');
+      if (btn) openListing(btn.dataset.openListing);
+    });
   }
   mapMarkers.forEach(m => leafletMap.removeLayer(m));
   mapMarkers = [];
@@ -390,7 +403,7 @@ function initOrUpdateMap(listings) {
         <div class="map-popup-shop">${escapeHTML(listing.shop)}</div>
         <div class="map-popup-title">${escapeHTML(listing.title)}</div>
         <div class="map-popup-price">${money(listing.price)} <small style="color:#788474;font-size:11px;font-weight:500;">· 📍 ${escapeHTML(listing.distance || 'Downtown')}</small></div>
-        <button type="button" class="map-popup-btn" onclick="openListing('${listing.id}')">View bundle ↗</button>
+        <button type="button" class="map-popup-btn" data-open-listing="${escapeHTML(listing.id)}">View bundle ↗</button>
       </div>
     `;
     const marker = L.marker([listing.lat, listing.lng], { icon: customIcon })
@@ -795,7 +808,7 @@ function renderListings() {
     const distanceText = state.userLocation ? `📍 ${escapeHTML(listing.distance || 'Distance unavailable')}` : '📍 ' + escapeHTML(listing.distance || 'Distance unavailable');
     return `<article class="listing-card" data-id="${escapeHTML(listing.id)}" tabindex="0" role="button" aria-label="View ${escapeHTML(listing.title)}">
       <div class="card-art ${categoryClass}">
-        ${listing.imageUrl ? `<img class="card-photo" src="${escapeHTML(listing.imageUrl)}" alt="${escapeHTML(listing.title)}" loading="lazy" onerror="this.style.display='none';" />` : ''}
+        ${listing.imageUrl ? `<img class="card-photo" src="${escapeHTML(listing.imageUrl)}" alt="${escapeHTML(listing.title)}" loading="lazy" />` : ''}
         <div class="card-photo-overlay"></div>
         <div class="card-top-tags">
           <span class="category-tag">${escapeHTML(listing.category.toUpperCase())}</span>
@@ -803,8 +816,8 @@ function renderListings() {
           ${countdown}
         </div>
         <span class="card-emoji card-emoji-fallback" aria-hidden="true">${escapeHTML(listing.image || '🥖')}</span>
-        <button class="card-share-btn" type="button" aria-label="Share find" onclick="event.stopPropagation(); shareListing('${listing.id}');">🔗</button>
-        <button class="save-tag ${favs.includes(listing.shop) ? 'active' : ''}" type="button" aria-label="Drop alert for ${escapeHTML(listing.shop)}" title="Get Drop Alerts for ${escapeHTML(listing.shop)}" onclick="event.stopPropagation(); toggleFavoriteShop('${escapeHTML(listing.shop)}', this);">${favs.includes(listing.shop) ? '♥' : '♡'}</button>
+        <button class="card-share-btn" type="button" aria-label="Share find" data-share-id="${escapeHTML(listing.id)}">🔗</button>
+        <button class="save-tag ${favs.includes(listing.shop) ? 'active' : ''}" type="button" aria-label="Drop alert for ${escapeHTML(listing.shop)}" title="Get Drop Alerts for ${escapeHTML(listing.shop)}" data-favorite-shop="${escapeHTML(listing.shop)}">${favs.includes(listing.shop) ? '♥' : '♡'}</button>
         <div class="card-bottom-tags">
           <span class="distance-pill">${distanceText}</span>
         </div>
@@ -830,12 +843,35 @@ function renderListings() {
       </div>
     </article>`;
   }).join('');
-  grid.querySelectorAll('.listing-card').forEach((card) => {
-    const open = () => openListing(card.dataset.id);
-    card.addEventListener('click', open);
-    card.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } });
+  grid.querySelectorAll('.card-photo').forEach((img) => {
+    img.addEventListener('error', () => { img.style.display = 'none'; });
   });
 }
+
+grid.addEventListener('click', (event) => {
+  const shareBtn = event.target.closest('[data-share-id]');
+  if (shareBtn) {
+    event.stopPropagation();
+    shareListing(shareBtn.dataset.shareId);
+    return;
+  }
+  const favBtn = event.target.closest('[data-favorite-shop]');
+  if (favBtn) {
+    event.stopPropagation();
+    toggleFavoriteShop(favBtn.dataset.favoriteShop, favBtn);
+    return;
+  }
+  const card = event.target.closest('.listing-card');
+  if (card) openListing(card.dataset.id);
+});
+grid.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  const card = event.target.closest('.listing-card');
+  if (card) {
+    event.preventDefault();
+    openListing(card.dataset.id);
+  }
+});
 
 function openDrawer() {
   overlay.classList.add('open');
@@ -868,7 +904,7 @@ function openListing(id) {
 
   drawerContent.innerHTML = `
     <div class="drawer-art">
-      ${listing.imageUrl ? `<img class="drawer-photo" src="${escapeHTML(listing.imageUrl)}" alt="${escapeHTML(listing.title)}" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />` : ''}
+      ${listing.imageUrl ? `<img class="drawer-photo" src="${escapeHTML(listing.imageUrl)}" alt="${escapeHTML(listing.title)}" loading="lazy" />` : ''}
       <div class="drawer-emoji-fallback" style="${listing.imageUrl ? 'display:none;' : ''}"><span>${escapeHTML(listing.image || '🥖')}</span></div>
       ${discount > 0 ? `<span class="drawer-discount-tag">Save ${discount}%</span>` : ''}
     </div>
@@ -912,6 +948,10 @@ function openListing(id) {
     </div>
     ${checkout}`;
   openDrawer();
+  drawerContent.querySelector('.drawer-photo')?.addEventListener('error', (e) => {
+    e.currentTarget.style.display = 'none';
+    if (e.currentTarget.nextElementSibling) e.currentTarget.nextElementSibling.style.display = 'flex';
+  });
   document.querySelector('#drawer-toggle-alert')?.addEventListener('click', (e) => {
     toggleFavoriteShop(listing.shop, e.currentTarget);
   });
@@ -937,8 +977,9 @@ async function demoPurchase(listing) {
   const button = document.querySelector('#demo-checkout');
   button.disabled = true; button.textContent = 'Saving your pickup…';
   try {
-    const order = await api('/api/orders/create', { listingId: listing.id, quantity: state.quantity });
-    const result = await api('/api/orders/capture', { orderId: order.id });
+    const createKey = makeIdempotencyKey('order-create');
+    const order = await api('/api/orders/create', { listingId: listing.id, quantity: state.quantity }, 'POST', { 'Idempotency-Key': createKey });
+    const result = await api('/api/orders/capture', { orderId: order.id, checkoutToken: order.checkoutToken }, 'POST', { 'Idempotency-Key': `${createKey}:capture` });
     showSuccess(result, true);
   } catch (error) { notify(error.message); button.disabled = false; button.textContent = 'Reserve for pickup'; }
 }
@@ -993,11 +1034,21 @@ async function showSuccess(result, demo) {
 async function mountPaypal(listing) {
   const mount = () => {
     if (!window.paypal || !document.querySelector('#paypal-buttons')) return;
+    let activeCheckoutToken = null;
+    let activeCreateKey = null;
     window.paypal.Buttons({
       style: { layout: 'vertical', shape: 'rect', label: 'paypal', height: 42 },
-      createOrder: async () => (await api('/api/orders/create', { listingId: listing.id, quantity: state.quantity })).id,
+      createOrder: async () => {
+        activeCreateKey = makeIdempotencyKey('pp-create');
+        const created = await api('/api/orders/create', { listingId: listing.id, quantity: state.quantity }, 'POST', { 'Idempotency-Key': activeCreateKey });
+        activeCheckoutToken = created.checkoutToken;
+        return created.id;
+      },
       onApprove: async (data) => {
-        try { const result = await api('/api/orders/capture', { orderId: data.orderID }); showSuccess(result, false); }
+        try {
+          const result = await api('/api/orders/capture', { orderId: data.orderID, checkoutToken: activeCheckoutToken }, 'POST', { 'Idempotency-Key': `${activeCreateKey || makeIdempotencyKey('pp')}:capture` });
+          showSuccess(result, false);
+        }
         catch (error) { notify(error.message); }
       },
       onError: (error) => notify(error.message || 'PayPal checkout could not complete.')
@@ -1622,10 +1673,11 @@ function renderAboutUs() {
 
     <div class="about-hero-card">
       <div class="about-stat-row">
-        <div class="about-stat"><strong>1,480+</strong><span>Meals rescued</span></div>
-        <div class="about-stat"><strong>3.2 t</strong><span>CO₂ prevented</span></div>
-        <div class="about-stat"><strong>$18k+</strong><span>Saved by locals</span></div>
+        <div class="about-stat"><strong>1,480+</strong><span>Meals rescued*</span></div>
+        <div class="about-stat"><strong>3.2 t</strong><span>CO₂ prevented*</span></div>
+        <div class="about-stat"><strong>$18k+</strong><span>Saved by locals*</span></div>
       </div>
+      <p style="margin:8px 0 0;font-size:11.5px;color:var(--muted);text-align:center;">*Illustrative demo metrics. Live per-organization totals appear in the Merchant Console.</p>
     </div>
 
     <div class="about-section">

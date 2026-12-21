@@ -41,21 +41,19 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
   const metrics = createMetrics();
 
   if (config.isProduction && config.usingDefaultSessionSecret) {
-    logger.warn('default_session_secret_in_production', {
-      recommendation: 'Set a strong SESSION_SECRET environment variable in production.'
-    });
+    throw new Error('SESSION_SECRET environment variable must be set to a strong non-default value in production.');
   }
 
   const db = createDatabase(config.databasePath);
   runMigrations(db);
-  if (!skipSeed) {
+  if (!skipSeed && !config.isProduction) {
     seedDatabase(db);
   }
 
   const sessionStore = new SqliteSessionStore(db);
 
   const auditService = createAuditService({ db, logger });
-  const webhookService = createWebhookService({ db, logger, metrics });
+  const webhookService = createWebhookService({ db, config, logger, metrics });
   const authService = createAuthService({ db, audit: auditService, metrics });
   const listingService = createListingService({ db, audit: auditService, webhooks: webhookService });
   const orderService = createOrderService({
@@ -67,7 +65,7 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
     metrics
   });
   const aiService = createAiService({ db, config, logger, metrics });
-  const orgService = createOrgService({ db, audit: auditService });
+  const orgService = createOrgService({ db, audit: auditService, config });
   const analyticsService = createAnalyticsService({ db });
 
   const authMiddleware = createAuthMiddleware({ db });
@@ -101,12 +99,12 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
   app.use('/api', apiLimiter);
   app.use('/api', createOriginGuardMiddleware());
 
-  app.use('/api', createHealthRoutes({ db, config, metrics }));
+  app.use('/api', createHealthRoutes({ db, config, metrics, authMiddleware }));
   app.use('/api/docs', createDocsRoutes());
   app.use('/api/auth', createAuthRoutes({ authService, authMiddleware, authLimiter }));
   app.use('/api', createListingRoutes({ listingService, authMiddleware }));
   app.use('/api', createOrderRoutes({ orderService, authMiddleware, idempotency }));
-  app.use('/api/ai', createAiRoutes({ aiService, config, aiLimiter }));
+  app.use('/api/ai', createAiRoutes({ aiService, config, aiLimiter, authMiddleware }));
   app.use('/api/org', createOrgRoutes({ orgService, analyticsService, auditService, authMiddleware }));
   app.use('/api/admin', createAdminRoutes({ db, analyticsService, auditService, authMiddleware }));
 

@@ -3,7 +3,7 @@ import { RateLimitError, ForbiddenError } from '../lib/errors.mjs';
 export function createSecurityHeadersMiddleware(config) {
   const cspDirectives = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://unpkg.com https://www.paypal.com https://www.sandbox.paypal.com",
+    "script-src 'self' https://unpkg.com https://www.paypal.com https://www.sandbox.paypal.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob: https://images.unsplash.com https://*.tile.openstreetmap.org https://unpkg.com https://www.paypalobjects.com",

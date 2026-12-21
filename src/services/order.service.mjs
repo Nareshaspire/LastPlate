@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { generatePickupCode } from '../lib/crypto.mjs';
+import { generatePickupCode, signCheckoutToken, verifyCheckoutToken } from '../lib/crypto.mjs';
 import { BadGatewayError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.mjs';
 
 export const createOrderSchema = z.object({
@@ -229,6 +229,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
       expiresAt
     });
     metrics?.increment('ordersCreated');
+    const checkoutToken = signCheckoutToken(config.sessionSecrets[0], reserved.id);
 
     if (!config.paypalConfigured) {
       audit.record({
@@ -243,6 +244,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
         id: String(reserved.id),
         demo: true,
         pickupCode: reserved.pickupCode,
+        checkoutToken,
         order: reserved
       };
     }
@@ -264,6 +266,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
         id: paypalOrder.id,
         demo: false,
         pickupCode: reserved.pickupCode,
+        checkoutToken,
         order: { ...reserved, paypalOrderId: paypalOrder.id }
       };
     } catch (error) {
@@ -273,18 +276,32 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     }
   }
 
-  async function captureCheckout(rawOrderId) {
-    if (!rawOrderId) throw new ValidationError('Order ID is required.');
+  async function captureCheckout(rawOrderId, checkoutToken) {
+    if (!checkoutToken) {
+      throw new ValidationError('A valid checkout token is required to capture this order.');
+    }
+    const verifiedOrderId = verifyCheckoutToken(config.sessionSecrets, checkoutToken);
+    if (!verifiedOrderId) {
+      throw new ForbiddenError('Invalid checkout token.');
+    }
 
     const order = db.prepare(`
       SELECT o.*, l.title AS listing_title, l.pickup_by, l.address, s.name AS store_name
       FROM orders o
       JOIN listings l ON l.id = o.listing_id
       LEFT JOIN stores s ON s.id = o.store_id
-      WHERE o.id = ? OR o.paypal_order_id = ?
-    `).get(Number(rawOrderId) || 0, String(rawOrderId));
+      WHERE o.id = ?
+    `).get(verifiedOrderId);
 
     if (!order) throw new NotFoundError('Order not found. Please start checkout again.');
+
+    if (rawOrderId != null && String(rawOrderId).trim() !== '') {
+      const matchesPaypal = Boolean(order.paypal_order_id && String(rawOrderId) === order.paypal_order_id);
+      const matchesDemo = !order.paypal_order_id && Number(rawOrderId) === verifiedOrderId;
+      if (!matchesPaypal && !matchesDemo) {
+        throw new ForbiddenError('Checkout token does not match this order.');
+      }
+    }
 
     if (order.status === 'paid' || order.status === 'picked_up' || (order.status === 'ready' && order.paypal_order_id)) {
       const formatted = formatOrder(order);
@@ -315,8 +332,12 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
       }
 
       const now = new Date().toISOString();
-      db.prepare("UPDATE orders SET status = 'paid', expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'created'")
+      const changed = db.prepare("UPDATE orders SET status = 'paid', expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'created'")
         .run(now, order.id);
+
+      if (changed.changes !== 1) {
+        throw new ConflictError('Order is no longer active or has already been captured.');
+      }
 
       const finalOrder = formatOrder(joinedOrder(order.id));
       if (!['paid', 'ready', 'picked_up'].includes(finalOrder.status)) {

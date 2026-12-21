@@ -1,13 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { app } from '../server.mjs';
+import { createApp } from '../src/app.mjs';
 
+let instance;
 let server;
 let baseUrl;
 
 test.before(async () => {
+  instance = createApp({
+    configOverrides: {
+      DATABASE_PATH: ':memory:',
+      NODE_ENV: 'test',
+      LOG_LEVEL: 'silent',
+      SESSION_SECRET: 'server-test-secret-at-least-16-chars'
+    }
+  });
   await new Promise((resolve) => {
-    server = app.listen(0, () => {
+    server = instance.app.listen(0, () => {
       const { port } = server.address();
       baseUrl = `http://localhost:${port}`;
       resolve();
@@ -17,6 +26,7 @@ test.before(async () => {
 
 test.after(async () => {
   await new Promise((resolve) => server.close(resolve));
+  instance.closeResources();
 });
 
 test('GET /api/config returns valid platform configuration', async () => {

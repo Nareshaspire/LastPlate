@@ -20,8 +20,14 @@ jobs:
         cache: 'npm'
 
     - name: Install dependencies
-      run: npm install
+      run: npm ci
 
-    - name: Run automated test suite
-      run: npm test
+    - name: Audit production dependencies
+      run: npm audit --omit=dev
+
+    - name: Run automated test suite with coverage
+      run: node --test --experimental-test-coverage test/*.test.mjs
+
+    - name: Verify production Docker image builds
+      run: docker build -t lastplate:ci .
 

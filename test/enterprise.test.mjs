@@ -41,6 +41,7 @@ test('Observability probes, security headers, metrics, and OpenAPI docs', async 
   assert.equal(live.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(live.headers.get('x-frame-options'), 'SAMEORIGIN');
   assert.ok(live.headers.get('content-security-policy'));
+  assert.doesNotMatch(live.headers.get('content-security-policy'), /script-src[^;]*'unsafe-inline'/);
 
   const ready = await fetch(`${baseUrl}/api/health/ready`);
   assert.equal(ready.status, 200);
@@ -49,10 +50,9 @@ test('Observability probes, security headers, metrics, and OpenAPI docs', async 
   assert.equal(readyJson.database, 'ok');
   assert.ok(readyJson.schemaVersion >= 2);
 
-  const prom = await fetch(`${baseUrl}/api/metrics?format=prometheus`);
-  assert.equal(prom.status, 200);
-  const promText = await prom.text();
-  assert.match(promText, /lastplate_http_requests_total/);
+  // Metrics require platform_admin privileges
+  const promUnauth = await fetch(`${baseUrl}/api/metrics?format=prometheus`);
+  assert.equal(promUnauth.status, 401);
 
   const openapi = await fetch(`${baseUrl}/api/docs/openapi.json`);
   assert.equal(openapi.status, 200);
@@ -193,6 +193,31 @@ test('Multi-tenant signup, RBAC permissions, store creation, and cross-tenant is
   });
   assert.equal(orderReq1.status, 200);
   const orderData1 = await orderReq1.json();
+  assert.ok(orderData1.checkoutToken);
+
+  // Capture requires a valid signed checkoutToken (prevents integer orderId IDOR)
+  const captureNoToken = await fetch(`${baseUrl}/api/orders/capture`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ orderId: orderData1.id })
+  });
+  assert.equal(captureNoToken.status, 400);
+
+  const captureBadToken = await fetch(`${baseUrl}/api/orders/capture`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ orderId: orderData1.id, checkoutToken: `${orderData1.id}.${'0'.repeat(64)}` })
+  });
+  assert.equal(captureBadToken.status, 403);
+
+  const captureOk = await fetch(`${baseUrl}/api/orders/capture`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ orderId: orderData1.id, checkoutToken: orderData1.checkoutToken })
+  });
+  assert.equal(captureOk.status, 200);
+  const captureJson = await captureOk.json();
+  assert.equal(captureJson.pickupCode, orderData1.pickupCode);
 
   // Replaying with same Idempotency-Key returns cached order without deducting stock twice
   const orderReq2 = await fetch(`${baseUrl}/api/orders/create`, {
@@ -309,6 +334,35 @@ test('API keys authentication, revocation, and webhook registration', async () =
   assert.equal(hookRes.status, 201);
   const hookJson = await hookRes.json();
   assert.ok(hookJson.signingSecret.startsWith('whsec_'));
+
+  // Webhook secret is encrypted at rest in SQLite
+  const hookRow = instance.db.prepare('SELECT secret FROM webhooks WHERE id = ?').get(hookJson.webhook.id);
+  assert.ok(hookRow.secret.startsWith('enc:v1:'));
+  assert.notEqual(hookRow.secret, hookJson.signingSecret);
+
+  // SSRF targets rejected on webhook creation
+  for (const badUrl of [
+    'http://127.0.0.1:8080/hook',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://localhost/hook',
+    'http://10.0.0.5/hook',
+    'http://[::1]/hook'
+  ]) {
+    const badRes = await fetch(`${baseUrl}/api/org/webhooks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ url: badUrl })
+    });
+    assert.equal(badRes.status, 400, `Expected SSRF block for ${badUrl}`);
+  }
+
+  // Invalid API key scope rejected
+  const badKeyRes = await fetch(`${baseUrl}/api/org/api-keys`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ name: 'Bad Scopes', scopes: ['platform:admin'] })
+  });
+  assert.equal(badKeyRes.status, 400);
 });
 
 test('Account lockout after 5 failed logins & order TTL expiration restores stock', async () => {
@@ -358,4 +412,88 @@ test('AI safety guard blocks allergy/medical queries', async () => {
   assert.equal(res.status, 400);
   const data = await res.json();
   assert.match(data.error, /allergy|medical/i);
+});
+
+test('Production refuses default SESSION_SECRET; AI draft and metrics enforce RBAC; logout clears cookie', async () => {
+  assert.throws(() => {
+    createApp({
+      configOverrides: {
+        DATABASE_PATH: ':memory:',
+        NODE_ENV: 'production'
+      }
+    });
+  }, /SESSION_SECRET/);
+
+  // AI draft requires listings:write permission
+  const draftUnauth = await fetch(`${baseUrl}/api/ai/draft`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ shop: 'Test', items: '2 croissants' })
+  });
+  assert.equal(draftUnauth.status, 401);
+
+  const cashierLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'cashier-alpha@example.com', password: 'Password123!' })
+  });
+  assert.equal(cashierLogin.status, 200);
+  const cashierCookie = extractCookies(cashierLogin);
+
+  const draftCashier = await fetch(`${baseUrl}/api/ai/draft`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: cashierCookie },
+    body: JSON.stringify({ shop: 'Test', items: '2 croissants' })
+  });
+  assert.equal(draftCashier.status, 403);
+
+  const ownerLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'owner-alpha@example.com', password: 'Password123!' })
+  });
+  assert.equal(ownerLogin.status, 200);
+  const ownerCookie = extractCookies(ownerLogin);
+
+  // Regular merchant gets 403 on /api/metrics
+  const metricsMerchant = await fetch(`${baseUrl}/api/metrics`, {
+    headers: { cookie: ownerCookie }
+  });
+  assert.equal(metricsMerchant.status, 403);
+
+  // Owner can use /api/ai/draft
+  const draftOwner = await fetch(`${baseUrl}/api/ai/draft`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie: ownerCookie },
+    body: JSON.stringify({ shop: 'Enterprise Bakery Alpha', items: '2 croissants' })
+  });
+  assert.equal(draftOwner.status, 200);
+
+  // Platform admin can read /api/metrics
+  instance.db.prepare("UPDATE users SET platform_role = 'platform_admin' WHERE email = ?")
+    .run('owner-alpha@example.com');
+  const adminLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'owner-alpha@example.com', password: 'Password123!' })
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminCookie = extractCookies(adminLogin);
+  assert.notEqual(adminCookie, ownerCookie); // session regenerated on login
+
+  const promAdmin = await fetch(`${baseUrl}/api/metrics?format=prometheus`, {
+    headers: { cookie: adminCookie }
+  });
+  assert.equal(promAdmin.status, 200);
+  const promText = await promAdmin.text();
+  assert.match(promText, /lastplate_http_requests_total/);
+
+  // Logout clears connect.sid cookie
+  const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+    method: 'POST',
+    headers: { cookie: adminCookie }
+  });
+  assert.equal(logoutRes.status, 200);
+  const logoutCookies = logoutRes.headers.getSetCookie?.() || [];
+  assert.ok(logoutCookies.some((c) => c.startsWith('connect.sid=;') || c.includes('Expires=Thu, 01 Jan 1970')));
 });

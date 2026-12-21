@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { getMigrationVersion } from '../db/migrations.mjs';
 
-export function createHealthRoutes({ db, config, metrics }) {
+export function createHealthRoutes({ db, config, metrics, authMiddleware }) {
   const router = Router();
 
   router.get('/config', (_req, res) => {
@@ -47,7 +47,7 @@ export function createHealthRoutes({ db, config, metrics }) {
     }
   });
 
-  router.get('/metrics', (req, res) => {
+  router.get('/metrics', authMiddleware.requirePlatformAdmin, (req, res) => {
     const wantsPrometheus = req.query.format === 'prometheus' ||
       (req.headers.accept && req.headers.accept.includes('text/plain'));
     if (wantsPrometheus) {

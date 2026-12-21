@@ -1,6 +1,7 @@
 # LastPlate 🌿
 
-> **Live Application:** [lastplate-production.up.railway.app](https://lastplate-production.up.railway.app/)
+> **Primary Deployment Blueprint:** [render.yaml](file:///home/naresh/Desktop/LastPlate/render.yaml) (Render Starter with persistent SQLite disk).  
+> **Alternative Demo Deployment:** [lastplate-production.up.railway.app](https://lastplate-production.up.railway.app/) (see [DEPLOYMENT.md](file:///home/naresh/Desktop/LastPlate/DEPLOYMENT.md) for Railway, Fly.io, backups, rollback, and scaling triggers).
 
 A multi-tenant, AI-assisted surplus-food marketplace connecting neighbourhood bakeries, cafés, and multi-location food merchants with local eaters to rescue unsold fresh food before closing.
 
@@ -29,13 +30,15 @@ Then open:
 - **Interactive API Docs:** http://localhost:3000/api/docs
 - **Readiness Probe:** http://localhost:3000/api/health/ready
 
-### Demo Merchant Accounts (Local Seed)
+### Demo Merchant Accounts (Local / Non-Production Seed Only)
+Demo seeding is automatically skipped when `NODE_ENV=production`.
 - **Owner (multi-store):** `shop@morrowandrye.com` / `password123`
 - **Cashier (store-scoped POS):** `cashier@morrowandrye.com` / `password123`
 
 ## Testing
 
 ```bash
+npm ci
 npm test
 ```
 
@@ -51,11 +54,14 @@ CURRENCY=CAD
 PORT=3000
 DATABASE_PATH=./lastplate.db
 SESSION_SECRET=a-long-random-secret
+WEBHOOK_ENCRYPTION_KEY=optional-dedicated-secret-for-webhook-encryption
 LOG_LEVEL=info
 ORDER_RESERVATION_TTL_MINUTES=15
 TRUST_PROXY=false
 ```
 
+- `SESSION_SECRET` **must** be set to a non-default value in production (startup throws otherwise).
+- `WEBHOOK_ENCRYPTION_KEY` is optional; if omitted, webhook secrets are encrypted using keys derived from `SESSION_SECRET`.
 - `OPENAI_API_KEY` is optional; without it, local deterministic drafting and query ranking fallbacks are used.
 - `PAYPAL_CLIENT_ID` and `PAYPAL_CLIENT_SECRET` are optional; without them, instant demo reservations are used.
 - Keep `.env` private and do not commit it to Git.

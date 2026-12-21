@@ -1,84 +1,105 @@
-# LastPlate 🌿 — Production Deployment Guide
+# LastPlate — Production Deployment & Operations Guide
 
-LastPlate is container-ready, zero-build (pure Node.js + vanilla frontend), and can be deployed in minutes on any modern cloud hosting provider.
+LastPlate is a container-ready, zero-build Node.js + SQLite application. The **primary, blueprint-backed deployment target is Render** (`render.yaml`). Railway and Fly.io remain supported single-node alternatives.
 
 ---
 
-## 🚀 Option 1: Render.com (Recommended — 100% Free & Automatic SSL)
+## Option 1: Render.com (Primary — Blueprint in `render.yaml`)
 
-Render provides a completely free tier with automated GitHub CI/CD, SSL certificates, and custom domains.
+[`render.yaml`](file:///home/naresh/Desktop/LastPlate/render.yaml) configures:
+- **Plan:** `starter` (required for persistent disk support; Render's free tier wipes local SQLite on restart).
+- **Build Command:** `npm ci --omit=dev`
+- **Health Check Path:** `/api/health/ready`
+- **Persistent Disk:** `lastplate-data` (1 GB) mounted at `/var/data` with `DATABASE_PATH=/var/data/lastplate.db`
+- **Generated Secrets & Proxy Config:** `SESSION_SECRET` (`generateValue: true`) and `TRUST_PROXY=true`
 
-### Step 1: Push your code to GitHub
-Make sure your latest code is pushed to your GitHub repository:
+### Deploy via Blueprint
+1. Push your branch to GitHub.
+2. In Render Dashboard, click **New +** → **Blueprint** and select this repository.
+3. Supply optional secrets (`OPENAI_API_KEY`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, and optionally `WEBHOOK_ENCRYPTION_KEY`).
+4. Confirm the service reaches healthy status via `/api/health/ready`.
+
+> **Required production invariant:** `SESSION_SECRET` must be set to a strong non-default value; `src/app.mjs` throws on startup in `NODE_ENV=production` otherwise, and demo accounts are not seeded in production.
+
+---
+
+## Option 2: Railway.app (Alternative Single-Node Host)
+
+A live hackathon/demo deployment may be hosted on Railway (`lastplate-production.up.railway.app`). To run production traffic on Railway:
+1. Mount a **Persistent Volume** (e.g., `/var/data`) and set `DATABASE_PATH=/var/data/lastplate.db`.
+2. Set `NODE_ENV=production`, `SESSION_SECRET=<strong random value>`, `TRUST_PROXY=true`, and optional API keys.
+3. Configure the healthcheck path to `/api/health/ready`.
+
+---
+
+## Option 3: Fly.io (Docker Multi-Stage Build)
+
+Deploy using the multi-stage [`Dockerfile`](file:///home/naresh/Desktop/LastPlate/Dockerfile) (protected by [`.dockerignore`](file:///home/naresh/Desktop/LastPlate/.dockerignore)):
 ```bash
-git add .
-git commit -m "feat: complete LastPlate with luxury UI, PWA passbook, tests, and deployment configs"
-git push origin main
+fly launch --name lastplate
+fly volumes create lastplate_data --size 1
+fly secrets set SESSION_SECRET="$(openssl rand -hex 32)" TRUST_PROXY="true" DATABASE_PATH="/var/data/lastplate.db"
+fly deploy
 ```
 
-### Step 2: Deploy on Render
-1. Visit [dashboard.render.com](https://dashboard.render.com/) and sign in with GitHub.
-2. Click **New +** > **Web Service**.
-3. Choose **Build and deploy from a Git repository** and pick `LastPlate` (or `Nareshaspire/LastPlate`).
-4. Render will auto-detect settings, or you can configure:
-   - **Name:** `lastplate`
-   - **Runtime:** `Node`
-   - **Build Command:** `npm install`
-   - **Start Command:** `npm start`
-   - **Plan:** `Free`
-5. Click **Advanced** > **Add Environment Variable**:
-   - `NODE_ENV`: `production`
-   - `CURRENCY`: `CAD` (or `USD`)
-   - `OPENAI_API_KEY`: *(Optional — for smart food matching & seller AI)*
-   - `OPENAI_MODEL`: `gpt-4o-mini`
-   - `PAYPAL_CLIENT_ID`: *(Optional — for live PayPal checkout; fallback demo mode works automatically without it)*
-   - `PAYPAL_CLIENT_SECRET`: *(Optional)*
-6. Click **Create Web Service**. Your app will build, seed the initial database, and be live with an `https://lastplate-xxxx.onrender.com` URL in about 2 minutes!
+---
+
+## SQLite Backup & Restore Runbook
+
+Because SQLite runs in WAL mode (`busy_timeout = 5000`), never copy a live `.db` file with plain `cp` while writes are active. Use SQLite's online backup API (`VACUUM INTO` or `.backup`):
+
+### Backup (hot, online-safe)
+```bash
+TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+sqlite3 /var/data/lastplate.db ".backup '/var/data/backups/lastplate-${TIMESTAMP}.db'"
+# or without sqlite3 CLI:
+node -e "import('better-sqlite3').then(({ default: DB }) => { const db = new DB('/var/data/lastplate.db', { readonly: true }); db.exec(\"VACUUM INTO '/var/data/backups/lastplate-${TIMESTAMP}.db'\"); db.close(); })"
+```
+Verify integrity of the snapshot:
+```bash
+sqlite3 "/var/data/backups/lastplate-${TIMESTAMP}.db" "PRAGMA integrity_check;"
+```
+Ship backup artifacts off-disk (e.g., encrypted S3/GCS/R2 bucket) daily and retain at least 30 days.
+
+### Restore
+1. Scale down or stop the web service so no process holds `/var/data/lastplate.db` open.
+2. Move the current files aside (`lastplate.db`, `lastplate.db-wal`, `lastplate.db-shm`) — do **not** leave stale `-wal`/`-shm` files behind.
+3. Copy the verified backup into `/var/data/lastplate.db`.
+4. Start the service and verify `GET /api/health/ready` returns `200` with the expected `schemaVersion`.
 
 ---
 
-## 🚂 Option 2: Railway.app (Persistent SQLite Storage)
+## Rollback Steps
 
-Railway is great for SQLite applications because it supports persistent disk volumes.
-
-1. Sign up at [railway.app](https://railway.app/).
-2. Click **New Project** > **Deploy from GitHub repo** > Select `Nareshaspire/LastPlate`.
-3. Railway will build using the `Dockerfile` or native Node buildpack automatically.
-4. Under **Variables**, add:
-   - `NODE_ENV` = `production`
-   - `PORT` = `3000`
-5. Under **Settings** > **Networking**, click **Generate Domain** to get a free `up.railway.app` HTTPS address.
-6. *(Optional)* Add a **Volume** mounted at `/app` if you want persistent disk storage across restarts.
-
----
-
-## ✈️ Option 3: Fly.io (Docker Multi-Stage Build)
-
-Deploy LastPlate globally using our production multi-stage [`Dockerfile`](file:///home/naresh/Desktop/LastPlate/Dockerfile):
-
-1. Install Fly CLI: `curl -L https://fly.io/install.sh | sh`
-2. Authenticate: `fly auth login`
-3. Launch:
-   ```bash
-   fly launch --name lastplate
-   ```
-4. Set secrets:
-   ```bash
-   fly secrets set OPENAI_API_KEY="your-key-here"
-   ```
-5. Deploy:
-   ```bash
-   fly deploy
-   ```
+1. **Before deploying:** Record the current working image/commit SHA and take a hot SQLite backup (above).
+2. **Application-only rollback (no schema change):**
+   - **Render:** Deploys → select the previous healthy deploy → **Rollback to this deploy**.
+   - **Railway / Fly:** Redeploy the previous image tag or revert the commit on `main` and push.
+   - Verify `GET /api/health/ready` returns `200` and run a smoke check against `GET /api/listings`.
+3. **Rollback after a schema migration:**
+   - Migrations in `src/db/migrations.mjs` are currently forward-only (no `down()` handlers).
+   - Restore the pre-deploy SQLite backup (above) before rolling back the application binary.
+   - Re-verify `GET /api/health/ready` reports the matching `schemaVersion`.
 
 ---
 
-## 🛠️ Verification Checklist After Deploying
+## Multi-Replica Scaling Trigger (Postgres + Redis)
 
-- [ ] Open the live URL on desktop and mobile.
-- [ ] Test the **Map View** toggle and verify Leaflet markers load.
-- [ ] Search for "vegan" or "pastry" to test local AI/search fallbacks.
-- [ ] Click **Reserve** on a meal and verify you get an instant 4-digit pickup pass.
-- [ ] Visit **My Pickups** and test the **Add to Phone Pass** (PWA offline pass).
-- [ ] Visit the **Seller Dashboard** and test listing creation or AI draft assistant.
+LastPlate is intentionally a single-node SQLite deployment today. Migrate before running **more than 1 replica**:
 
+| Trigger | Component to Replace | Target Architecture |
+|---|---|---|
+| Horizontal scaling (`replicas > 1`), write contention (`SQLITE_BUSY`), or DB > 10 GB | `src/db/client.mjs`, `src/db/migrations.mjs`, `src/db/session-store.mjs` | **PostgreSQL** (with connection pooling, e.g., PgBouncer, and `SELECT ... FOR UPDATE` inventory locks) |
+| Multiple API instances sharing limits/sessions | `createRateLimiter` ([security.mjs](file:///home/naresh/Desktop/LastPlate/src/middleware/security.mjs)), `SqliteSessionStore` | **Redis** (shared rate-limit counters + session store) |
+| Background jobs running on multiple pods | `setInterval` expiry sweep ([app.mjs](file:///home/naresh/Desktop/LastPlate/src/app.mjs)), fire-and-forget webhooks ([webhook.service.mjs](file:///home/naresh/Desktop/LastPlate/src/services/webhook.service.mjs)) | **Redis-backed queue** (e.g., BullMQ) or dedicated worker process with retries & dead-letter queue |
+| Multi-node Prometheus scraping | In-memory counters ([metrics.mjs](file:///home/naresh/Desktop/LastPlate/src/lib/metrics.mjs)) | OpenTelemetry / StatsD exporter or per-pod scrape targets |
+
+---
+
+## Post-Deploy Verification Checklist
+
+- [ ] `GET /api/health/live` and `GET /api/health/ready` return `200`.
+- [ ] `GET /api/metrics` returns `401` unauthenticated (requires `platform_admin`).
+- [ ] `GET /api/docs` and `GET /api/docs/openapi.json` report version `2.0.0`.
+- [ ] CSP response header omits `'unsafe-inline'` in `script-src`.
+- [ ] Create a test listing and run a demo/sandbox checkout end-to-end (confirming `checkoutToken` and `Idempotency-Key` flow).

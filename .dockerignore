@@ -1,0 +1,10 @@
+.git
+.github
+.env*
+lastplate.db*
+node_modules
+test
+*.md
+.DS_Store
+npm-debug.log*
+render.yaml

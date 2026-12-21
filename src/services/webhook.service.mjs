@@ -1,6 +1,12 @@
-import { signWebhookPayload } from '../lib/crypto.mjs';
+import { decryptSecret, signWebhookPayload } from '../lib/crypto.mjs';
+import { assertResolvableSafeWebhookUrl } from '../lib/url-guard.mjs';
 
-export function createWebhookService({ db, logger, metrics }) {
+export function createWebhookService({ db, config = {}, logger, metrics }) {
+  const isProduction = Boolean(config.isProduction);
+  const encryptionKeys = config.webhookEncryptionKeys?.length
+    ? config.webhookEncryptionKeys
+    : (config.sessionSecrets?.length ? config.sessionSecrets : ['webhook-v1:lastplate-dev-session-secret-change-me']);
+
   async function emit(organizationId, eventType, data) {
     if (!organizationId) return;
     const hooks = db.prepare(`
@@ -31,7 +37,6 @@ export function createWebhookService({ db, logger, metrics }) {
         continue;
       }
 
-      const signature = signWebhookPayload(hook.secret, timestamp, rawBody);
       metrics?.increment('webhookDeliveriesTotal');
 
       // Fire-and-forget asynchronous delivery so user requests never block on slow webhook receivers
@@ -39,8 +44,13 @@ export function createWebhookService({ db, logger, metrics }) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 5000);
         try {
+          await assertResolvableSafeWebhookUrl(hook.url, { isProduction });
+          const signingSecret = decryptSecret(hook.secret, encryptionKeys);
+          const signature = signWebhookPayload(signingSecret, timestamp, rawBody);
+
           const response = await fetch(hook.url, {
             method: 'POST',
+            redirect: 'error',
             headers: {
               'content-type': 'application/json',
               'x-lastplate-event': eventType,

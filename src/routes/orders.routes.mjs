@@ -1,4 +1,10 @@
 import { Router } from 'express';
+import { z } from 'zod';
+
+const captureOrderSchema = z.object({
+  orderId: z.union([z.string().trim().min(1).max(128), z.number().int().min(1)]).optional(),
+  checkoutToken: z.string().trim().min(1, 'A valid checkout token is required to capture this order.').max(256)
+});
 
 export function createOrderRoutes({ orderService, authMiddleware, idempotency }) {
   const router = Router();
@@ -23,7 +29,8 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
 
   router.post('/orders/capture', idempotency, async (req, res, next) => {
     try {
-      const result = await orderService.captureCheckout(req.body?.orderId);
+      const payload = captureOrderSchema.parse(req.body || {});
+      const result = await orderService.captureCheckout(payload.orderId, payload.checkoutToken);
       res.json(result);
     } catch (error) {
       next(error);

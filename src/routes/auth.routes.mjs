@@ -6,12 +6,19 @@ const switchOrgSchema = z.object({
   organizationId: z.coerce.number().int().min(1)
 });
 
+function regenerateSession(req) {
+  return new Promise((resolve, reject) => {
+    req.session.regenerate((err) => (err ? reject(err) : resolve()));
+  });
+}
+
 export function createAuthRoutes({ authService, authMiddleware, authLimiter }) {
   const router = Router();
 
   router.post('/signup', authLimiter, async (req, res, next) => {
     try {
       const created = await authService.signup(req.body);
+      await regenerateSession(req);
       req.session.userId = created.user.id;
       req.session.userName = created.user.name;
       req.session.activeOrgId = created.organization.id;
@@ -28,6 +35,7 @@ export function createAuthRoutes({ authService, authMiddleware, authLimiter }) {
   router.post('/login', authLimiter, async (req, res, next) => {
     try {
       const result = await authService.login(req.body);
+      await regenerateSession(req);
       req.session.userId = result.user.id;
       req.session.userName = result.user.name;
       req.session.activeOrgId = result.activeOrgId;
@@ -43,6 +51,7 @@ export function createAuthRoutes({ authService, authMiddleware, authLimiter }) {
 
   router.post('/logout', (req, res) => {
     req.session.destroy(() => {
+      res.clearCookie('connect.sid', { path: '/', httpOnly: true, sameSite: 'lax' });
       res.json({ success: true });
     });
   });

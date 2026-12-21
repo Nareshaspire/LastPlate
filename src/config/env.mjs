@@ -26,6 +26,7 @@ const envSchema = z.object({
   DATABASE_PATH: z.string().trim().min(1).optional(),
   CURRENCY: z.string().trim().min(3).max(3).default('CAD'),
   SESSION_SECRET: z.string().min(8).default('lastplate-dev-session-secret-change-me'),
+  WEBHOOK_ENCRYPTION_KEY: z.string().trim().optional().default(''),
   OPENAI_API_KEY: z.string().trim().optional().default(''),
   OPENAI_MODEL: z.string().trim().min(1).default('gpt-4o-mini'),
   PAYPAL_CLIENT_ID: z.string().trim().optional().default(''),
@@ -55,6 +56,12 @@ export function loadConfig(overrides = {}) {
         ? 1
         : false;
 
+  const effectiveSessionSecrets = sessionSecrets.length ? sessionSecrets : ['lastplate-dev-session-secret-change-me'];
+  const webhookEncryptionKeys = [
+    ...(parsed.WEBHOOK_ENCRYPTION_KEY ? [`webhook-v1:${parsed.WEBHOOK_ENCRYPTION_KEY}`] : []),
+    ...effectiveSessionSecrets.map((s) => `webhook-v1:${s}`)
+  ];
+
   return {
     root: projectRoot,
     publicDir: join(projectRoot, 'public'),
@@ -64,7 +71,8 @@ export function loadConfig(overrides = {}) {
     port: parsed.PORT,
     databasePath: parsed.DATABASE_PATH || join(projectRoot, 'lastplate.db'),
     currency: parsed.CURRENCY.toUpperCase(),
-    sessionSecrets: sessionSecrets.length ? sessionSecrets : ['lastplate-dev-session-secret-change-me'],
+    sessionSecrets: effectiveSessionSecrets,
+    webhookEncryptionKeys,
     usingDefaultSessionSecret: parsed.SESSION_SECRET === 'lastplate-dev-session-secret-change-me',
     openaiApiKey: parsed.OPENAI_API_KEY,
     openaiModel: parsed.OPENAI_MODEL,

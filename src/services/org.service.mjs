@@ -1,7 +1,11 @@
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { generateApiKey, generateWebhookSecret } from '../lib/crypto.mjs';
+import { encryptSecret, generateApiKey, generateWebhookSecret } from '../lib/crypto.mjs';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.mjs';
+import { assertSafeWebhookUrl } from '../lib/url-guard.mjs';
+import { ROLE_PERMISSIONS } from '../middleware/auth.mjs';
+
+const ALLOWED_API_KEY_SCOPES = new Set(Object.values(ROLE_PERMISSIONS).flat());
 
 const createStoreSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -32,7 +36,9 @@ const updateMemberSchema = z.object({
 
 const createApiKeySchema = z.object({
   name: z.string().trim().min(2).max(80),
-  scopes: z.array(z.string().trim().min(3).max(40)).min(1).max(12).default([
+  scopes: z.array(z.string().trim().refine((scope) => ALLOWED_API_KEY_SCOPES.has(scope), {
+    message: 'Invalid API key scope.'
+  })).min(1).max(ALLOWED_API_KEY_SCOPES.size).default([
     'listings:read',
     'listings:write',
     'orders:read',
@@ -41,9 +47,7 @@ const createApiKeySchema = z.object({
 });
 
 const createWebhookSchema = z.object({
-  url: z.string().trim().url().refine((url) => url.startsWith('https://') || url.startsWith('http://'), {
-    message: 'Webhook URL must use http:// or https://'
-  }),
+  url: z.string().trim().url(),
   events: z.array(z.string().trim().min(2).max(50)).min(1).default([
     'order.created',
     'order.paid',
@@ -52,7 +56,17 @@ const createWebhookSchema = z.object({
   ])
 });
 
-export function createOrgService({ db, audit }) {
+export function createOrgService({ db, audit, config = {} }) {
+  const isProduction = Boolean(config.isProduction);
+  const encryptionKey = config.webhookEncryptionKeys?.[0] || config.sessionSecrets?.[0] || 'webhook-v1:lastplate-dev-session-secret-change-me';
+
+  function countOtherActiveOwners(organizationId, excludeMemberId) {
+    return Number(db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM organization_members
+      WHERE organization_id = ? AND role = 'owner' AND status = 'active' AND id != ?
+    `).get(organizationId, excludeMemberId)?.count || 0);
+  }
   function getOrganizationSummary(auth) {
     const org = db.prepare('SELECT id, name, slug, plan, currency, created_at FROM organizations WHERE id = ?')
       .get(auth.activeOrg.id);
@@ -255,7 +269,15 @@ export function createOrgService({ db, audit }) {
     if (!entries.length) throw new ValidationError('No membership fields to update.');
 
     const setSql = entries.map(([k]) => `${k} = ?`).join(', ');
-    db.prepare(`UPDATE organization_members SET ${setSql} WHERE id = ?`).run(...entries.map(([, v]) => v), id);
+    db.transaction(() => {
+      const losingOwner = existing.role === 'owner'
+        && existing.status === 'active'
+        && ((data.role !== undefined && data.role !== 'owner') || data.status === 'disabled');
+      if (losingOwner && countOtherActiveOwners(auth.activeOrg.id, id) === 0) {
+        throw new ConflictError('Cannot demote or disable the last active owner of the organization.');
+      }
+      db.prepare(`UPDATE organization_members SET ${setSql} WHERE id = ?`).run(...entries.map(([, v]) => v), id);
+    })();
 
     audit.record({
       organizationId: auth.activeOrg.id,
@@ -279,7 +301,12 @@ export function createOrgService({ db, audit }) {
       throw new ForbiddenError('You cannot remove your own active membership.');
     }
 
-    db.prepare('DELETE FROM organization_members WHERE id = ?').run(id);
+    db.transaction(() => {
+      if (existing.role === 'owner' && existing.status === 'active' && countOtherActiveOwners(auth.activeOrg.id, id) === 0) {
+        throw new ConflictError('Cannot remove the last active owner of the organization.');
+      }
+      db.prepare('DELETE FROM organization_members WHERE id = ?').run(id);
+    })();
     audit.record({
       organizationId: auth.activeOrg.id,
       actorUserId: auth.user.id,
@@ -311,13 +338,14 @@ export function createOrgService({ db, audit }) {
 
   function createApiKey(auth, payload) {
     const data = createApiKeySchema.parse(payload || {});
+    const scopes = [...new Set(data.scopes)];
     const { raw, prefix, hash } = generateApiKey();
     const now = new Date().toISOString();
 
     const res = db.prepare(`
       INSERT INTO api_keys (organization_id, name, key_prefix, key_hash, scopes, created_by_user_id, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(auth.activeOrg.id, data.name, prefix, hash, JSON.stringify(data.scopes), auth.user.id, now);
+    `).run(auth.activeOrg.id, data.name, prefix, hash, JSON.stringify(scopes), auth.user.id, now);
 
     const id = Number(res.lastInsertRowid);
     audit.record({
@@ -327,7 +355,7 @@ export function createOrgService({ db, audit }) {
       action: 'apikey.created',
       resourceType: 'api_key',
       resourceId: id,
-      metadata: { name: data.name, prefix, scopes: data.scopes }
+      metadata: { name: data.name, prefix, scopes }
     });
 
     return {
@@ -374,13 +402,15 @@ export function createOrgService({ db, audit }) {
 
   function createWebhook(auth, payload) {
     const data = createWebhookSchema.parse(payload || {});
+    assertSafeWebhookUrl(data.url, { isProduction });
     const secret = generateWebhookSecret();
+    const encryptedSecret = encryptSecret(secret, encryptionKey);
     const now = new Date().toISOString();
 
     const res = db.prepare(`
       INSERT INTO webhooks (organization_id, url, secret, events, active, created_at)
       VALUES (?, ?, ?, ?, 1, ?)
-    `).run(auth.activeOrg.id, data.url, secret, JSON.stringify(data.events), now);
+    `).run(auth.activeOrg.id, data.url, encryptedSecret, JSON.stringify(data.events), now);
 
     const id = Number(res.lastInsertRowid);
     audit.record({

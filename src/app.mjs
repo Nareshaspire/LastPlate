@@ -120,10 +120,11 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
 
   app.use((error, req, res, _next) => {
     if (error instanceof z.ZodError) {
+      const issues = error.issues || error.errors || [];
       return res.status(400).json({
-        error: error.errors[0]?.message || 'Invalid request.',
+        error: issues[0]?.message || 'Invalid request.',
         code: 'VALIDATION_ERROR',
-        details: error.errors,
+        details: issues,
         requestId: req.requestId
       });
     }

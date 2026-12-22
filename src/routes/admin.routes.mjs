@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-export function createAdminRoutes({ db, analyticsService, auditService, authMiddleware }) {
+export function createAdminRoutes({ analyticsService, auditService, authMiddleware }) {
   const router = Router();
   router.use(authMiddleware.requirePlatformAdmin);
 
@@ -14,15 +14,7 @@ export function createAdminRoutes({ db, analyticsService, auditService, authMidd
 
   router.get('/organizations', (_req, res, next) => {
     try {
-      const organizations = db.prepare(`
-        SELECT o.id, o.name, o.slug, o.plan, o.currency, o.created_at,
-               (SELECT COUNT(*) FROM stores s WHERE s.organization_id = o.id) AS store_count,
-               (SELECT COUNT(*) FROM organization_members m WHERE m.organization_id = o.id AND m.status = 'active') AS member_count,
-               (SELECT COUNT(*) FROM listings l WHERE l.organization_id = o.id AND l.status = 'active') AS active_listings
-        FROM organizations o
-        ORDER BY o.id ASC
-      `).all();
-      res.json({ organizations });
+      res.json({ organizations: analyticsService.listOrganizationsOverview() });
     } catch (error) {
       next(error);
     }

@@ -1,3 +1,5 @@
+import { slugify } from '../lib/validators.mjs';
+
 function getColumns(db, table) {
   return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name));
 }
@@ -7,14 +9,6 @@ function addColumnIfMissing(db, table, column, definition) {
   if (!cols.has(column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
-}
-
-function slugify(value) {
-  return String(value || 'shop')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48) || 'shop';
 }
 
 const MIGRATIONS = [

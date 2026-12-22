@@ -3,11 +3,21 @@ export const escapeHTML = (value = '') => String(value).replace(
   (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]
 );
 
-export const formatMoney = (amount, currency = 'USD') => new Intl.NumberFormat('en-CA', {
-  style: 'currency',
-  currency,
-  maximumFractionDigits: 0
-}).format(Number(amount || 0));
+const moneyFormatters = new Map();
+
+export function formatMoney(amount, currency = 'USD') {
+  const code = String(currency || 'USD').toUpperCase();
+  let formatter = moneyFormatters.get(code);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-CA', {
+      style: 'currency',
+      currency: code,
+      maximumFractionDigits: 0
+    });
+    moneyFormatters.set(code, formatter);
+  }
+  return formatter.format(Number(amount || 0));
+}
 
 export function makeIdempotencyKey(prefix = 'req') {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -28,8 +38,10 @@ export function getOrCreateClientId() {
   }
 }
 
-export async function api(path, body, method = body ? 'POST' : 'GET', extraHeaders = {}) {
-  const options = { method };
+export async function api(path, body, method = body ? 'POST' : 'GET', extraHeaders = {}, { timeoutMs = 12000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const options = { method, signal: controller.signal };
   const headers = {
     'X-Client-Id': getOrCreateClientId(),
     ...extraHeaders
@@ -39,7 +51,27 @@ export async function api(path, body, method = body ? 'POST' : 'GET', extraHeade
     options.body = JSON.stringify(body);
   }
   options.headers = headers;
-  const response = await fetch(path, options);
+
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error('Request timed out. Please check your connection and try again.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    if (!response.ok) {
+      throw new Error(`Request failed (${response.status}). Please try again.`);
+    }
+    throw new Error('Unexpected response format from server.');
+  }
+
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Something went wrong');
   return data;
@@ -117,11 +149,12 @@ export function parsePickupMinutes(pickupBy) {
 }
 
 export function getCountdownBadge(pickupBy) {
+  const safePickup = escapeHTML(pickupBy || '');
   const diff = parsePickupMinutes(pickupBy);
-  if (diff === null) return `<span class="countdown-badge">⏱ ${escapeHTML(pickupBy)}</span>`;
-  if (diff <= 0) return '<span class="countdown-badge closing-soon">⚡ Ending now</span>';
-  if (diff < 60) return `<span class="countdown-badge closing-soon">⚡ ${diff}m left</span>`;
+  if (diff === null) return `<span class="countdown-badge" data-pickup-by="${safePickup}">⏱ ${safePickup}</span>`;
+  if (diff <= 0) return `<span class="countdown-badge closing-soon" data-pickup-by="${safePickup}">⚡ Ending now</span>`;
+  if (diff < 60) return `<span class="countdown-badge closing-soon" data-pickup-by="${safePickup}">⚡ ${diff}m left</span>`;
   const hours = Math.floor(diff / 60);
   const mins = diff % 60;
-  return `<span class="countdown-badge">⏱ ${hours}h ${mins > 0 ? `${mins}m` : ''} left</span>`;
+  return `<span class="countdown-badge" data-pickup-by="${safePickup}">⏱ ${hours}h ${mins > 0 ? `${mins}m` : ''} left</span>`;
 }

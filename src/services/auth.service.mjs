@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { AppError, AuthenticationError, ConflictError } from '../lib/errors.mjs';
+import { slugify } from '../lib/validators.mjs';
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MINUTES = 15;
@@ -17,14 +18,6 @@ export const loginSchema = z.object({
   email: z.string().trim().email(),
   password: z.string().min(8).max(100)
 });
-
-function slugify(value) {
-  return String(value || 'shop')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 44) || 'shop';
-}
 
 export function createAuthService({ db, audit, metrics }) {
   async function signup(payload) {
@@ -46,7 +39,7 @@ export function createAuthService({ db, audit, metrics }) {
       `).run(data.name, normalizedEmail, passwordHash, now, now);
       const userId = Number(userRes.lastInsertRowid);
 
-      const slug = `${slugify(data.name)}-${userId}`;
+      const slug = `${slugify(data.name, 44)}-${userId}`;
       const orgRes = db.prepare(`
         INSERT INTO organizations (name, slug, plan, created_at)
         VALUES (?, ?, 'enterprise', ?)

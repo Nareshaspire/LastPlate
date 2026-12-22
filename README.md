@@ -68,6 +68,14 @@ TRUST_PROXY=false
 - `PAYPAL_CLIENT_ID` and `PAYPAL_CLIENT_SECRET` are optional; without them, instant demo reservations are used.
 - Keep `.env` private and do not commit it to Git.
 
+## Attributions & Credits
+
+- **Libraries:** Express, `better-sqlite3`, `bcryptjs`, `express-session`, Zod, and Leaflet (loaded with SRI from `unpkg.com`).
+- **Map data & tiles:** © OpenStreetMap contributors.
+- **Typography & imagery:** Google Fonts (`Newsreader`, `Plus Jakarta Sans`, `DM Sans`, `Manrope`) and sample food photography from Unsplash.
+- **Integrations:** PayPal Checkout SDK / REST API (optional) and OpenAI Responses / Chat Completions API (optional).
+- **Design principles:** Adapted from Joshua Porter's *Principles of User Interface Design* and *Principles of Product Design*, with quotes from Paul Rand and Charles Eames (see [DESIGN_PRINCIPLES.md](file:///home/naresh/Desktop/LastPlate/DESIGN_PRINCIPLES.md)).
+
 ## License
 
 MIT.

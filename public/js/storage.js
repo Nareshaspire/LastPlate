@@ -82,7 +82,7 @@ export async function saveFavoriteShopRemote(shopName, active) {
       const { shops } = await api('/api/alerts', { shop: shopName }, 'POST');
       if (Array.isArray(shops)) setFavoriteShops(shops);
     } else {
-      const { shops } = await api('/api/alerts', { shop: shopName }, 'DELETE');
+      const { shops } = await api(`/api/alerts?shop=${encodeURIComponent(shopName)}`, undefined, 'DELETE');
       if (Array.isArray(shops)) setFavoriteShops(shops);
     }
   } catch {

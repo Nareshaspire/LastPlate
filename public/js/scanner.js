@@ -4,6 +4,12 @@ let cameraStream = null;
 let cameraScanning = false;
 
 export async function startCameraScanner(onCodeDetected, notify) {
+  if (!('BarcodeDetector' in window)) {
+    notify('Camera QR scanning is not supported in this browser. Enter the pickup code manually below.');
+    document.querySelector('#verify-input')?.focus();
+    return;
+  }
+
   const modal = document.querySelector('#camera-modal');
   const video = document.querySelector('#scanner-video');
   if (!modal || !video) return;
@@ -17,28 +23,24 @@ export async function startCameraScanner(onCodeDetected, notify) {
     await video.play();
     cameraScanning = true;
 
-    if ('BarcodeDetector' in window) {
-      const detector = new BarcodeDetector({ formats: ['qr_code'] });
-      const detectLoop = async () => {
-        if (!cameraScanning) return;
-        try {
-          const barcodes = await detector.detect(video);
-          if (barcodes && barcodes.length > 0) {
-            const rawValue = barcodes[0].rawValue;
-            stopCameraScanner();
-            playSuccessBeep();
-            onCodeDetected(rawValue);
-            return;
-          }
-        } catch (e) {
-          console.debug('Barcode detect loop:', e);
+    const detector = new BarcodeDetector({ formats: ['qr_code'] });
+    const detectLoop = async () => {
+      if (!cameraScanning) return;
+      try {
+        const barcodes = await detector.detect(video);
+        if (barcodes && barcodes.length > 0) {
+          const rawValue = barcodes[0].rawValue;
+          stopCameraScanner();
+          playSuccessBeep();
+          onCodeDetected(rawValue);
+          return;
         }
-        if (cameraScanning) requestAnimationFrame(detectLoop);
-      };
-      requestAnimationFrame(detectLoop);
-    } else {
-      notify('Tip: Point camera or enter the pickup code directly below.');
-    }
+      } catch (e) {
+        console.debug('Barcode detect loop:', e);
+      }
+      if (cameraScanning) requestAnimationFrame(detectLoop);
+    };
+    requestAnimationFrame(detectLoop);
   } catch (err) {
     notify(`Camera notice: ${err.message || 'Permission denied'}`);
     stopCameraScanner();

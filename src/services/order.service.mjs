@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { generatePickupCode, signCheckoutToken, verifyCheckoutToken } from '../lib/crypto.mjs';
 import { BadGatewayError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.mjs';
+import { isValidClientId } from '../lib/validators.mjs';
 
 export const createOrderSchema = z.object({
   listingId: z.coerce.number().int().min(1),
@@ -558,7 +559,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
 
   function listForBuyerClient(rawClientId) {
     const clientId = String(rawClientId || '').trim();
-    if (!/^[a-zA-Z0-9_-]{12,128}$/.test(clientId)) {
+    if (!isValidClientId(clientId)) {
       throw new ValidationError('Valid X-Client-Id header is required.');
     }
     const rows = db.prepare(`

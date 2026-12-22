@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="LastPlate">
+  <meta name="description" content="Rescue fresh surplus food from local bakeries and cafés before closing time at discounted prices with LastPlate.">
   <title>LastPlate — good food, found before closing</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" href="/favicon.png">
@@ -15,21 +16,23 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="stylesheet" href="/styles.css">
-  <link rel="stylesheet" href="/hackathon.css">
-  <link rel="stylesheet" href="/recommendation.css">
-  <link rel="stylesheet" href="/seller-dashboard.css">
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
+  <link rel="modulepreload" href="/app.js">
+  <link rel="modulepreload" href="/js/utils.js">
+  <link rel="modulepreload" href="/js/storage.js">
+  <link rel="modulepreload" href="/js/effects.js">
+  <link rel="modulepreload" href="/js/qr.js">
+  <link rel="modulepreload" href="/js/lazy-assets.js">
 </head>
 <body>
-  <div class="announcement"><span class="pulse"></span> A little less waste. A lot more local.</div>
   <header class="topbar">
     <div class="topbar-container">
       <a class="brand" href="/" aria-label="LastPlate home">
         <picture>
-          <source media="(max-width: 420px)" srcset="/images/logo-icon.png">
-          <img class="brand-logo-img" src="/images/logo-horizontal.png" alt="LastPlate" height="42">
+          <source media="(max-width: 420px)" srcset="/images/logo-icon-96.webp" type="image/webp">
+          <source media="(max-width: 420px)" srcset="/images/logo-icon.png" type="image/png">
+          <source srcset="/images/logo-horizontal.webp" type="image/webp">
+          <img class="brand-logo-img" src="/images/logo-horizontal.png" alt="LastPlate" width="161" height="42">
         </picture>
       </a>
       <nav class="main-nav" aria-label="Main navigation">
@@ -48,6 +51,11 @@
   </header>
 
   <main>
+    <noscript>
+      <div class="noscript-banner" role="alert">
+        LastPlate needs JavaScript enabled to browse live surplus bundles, map locations, and reserve pickups. You can still view the <a href="/api/listings">JSON catalog</a> or <a href="/api/docs">API docs</a>.
+      </div>
+    </noscript>
     <section class="hero" id="discover">
       <div class="hero-copy">
         <div class="eyebrow"><span class="eyebrow-dot"></span> GOOD FOOD, RIGHT AROUND YOU</div>
@@ -66,22 +74,22 @@
     <section class="nearby-section" id="nearby">
       <div class="section-top">
         <div><div class="eyebrow muted-eyebrow">A FEW GOOD FINDS</div><h2>On the menu <span>today</span></h2></div>
-        <div class="location-picker" id="location-picker" style="position:relative;">
-          <button type="button" class="location-pill" id="location-pill-button" aria-expanded="false" aria-controls="location-menu" style="border: 1px solid rgba(41, 80, 59, 0.14); background: var(--paper, #fffefa); border-radius: 9999px; padding: 10px 18px; display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 600; color: #3b4b3d; box-shadow: 0 1px 2px rgba(20, 32, 24, 0.04); cursor: pointer;">
-            <span style="font-size:16px; color: var(--green, #29503b);">⌖</span>
+        <div class="location-picker" id="location-picker">
+          <button type="button" class="location-pill location-pill-btn" id="location-pill-button" aria-expanded="false" aria-controls="location-menu">
+            <span class="location-pill-icon">⌖</span>
             <span id="location-pill-label">Use my location</span>
             <span class="chevron">⌄</span>
           </button>
-          <div class="location-menu hidden" id="location-menu" aria-live="polite" style="position:absolute; right:0; top:calc(100% + 10px); width: 290px; background: #fffefa; border: 1px solid rgba(41, 80, 59, 0.14); border-radius: 18px; box-shadow: 0 20px 48px -10px rgba(20, 32, 24, 0.12), 0 6px 14px -2px rgba(20, 32, 24, 0.04); padding: 14px; z-index:30;">
-            <button type="button" id="use-location-btn" style="width:100%; border: 1px solid rgba(41, 80, 59, 0.12); border-radius: 12px; background: #eef5eb; color: #1d3528; padding: 10px 12px; font:600 14px 'Plus Jakarta Sans', sans-serif; cursor:pointer; margin-bottom:12px;">Use my current location</button>
-            <div style="display:flex; flex-direction:column; gap:8px;">
-              <label for="postal-code-input" style="font-size:12px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; color:#5d6b5b;">Postal code</label>
-              <div style="display:flex; gap:8px;">
-                <input id="postal-code-input" type="text" inputmode="text" placeholder="e.g. M5V 2T6" maxlength="7" style="flex:1; min-height:40px; border:1px solid rgba(41, 80, 59, 0.16); border-radius:10px; padding: 0 10px; font: 600 14px 'Plus Jakarta Sans', sans-serif; background:#fff; color:#19241f;" />
-                <button type="button" id="postal-code-btn" style="border:1px solid rgba(41, 80, 59, 0.16); border-radius:10px; background:#29503b; color:#fff; font:700 13px 'Plus Jakarta Sans', sans-serif; padding: 0 12px; cursor:pointer;">Apply</button>
+          <div class="location-menu hidden" id="location-menu" aria-live="polite">
+            <button type="button" class="location-use-btn" id="use-location-btn">Use my current location</button>
+            <div class="location-postal-group">
+              <label class="location-postal-label" for="postal-code-input">Postal code</label>
+              <div class="location-postal-row">
+                <input class="location-postal-input" id="postal-code-input" type="text" inputmode="text" placeholder="e.g. M5V 2T6" maxlength="7" />
+                <button class="location-postal-btn" type="button" id="postal-code-btn">Apply</button>
               </div>
             </div>
-            <button type="button" id="clear-location-btn" style="width:100%; margin-top:12px; border: 0; background: transparent; color: #5d6b5b; font: 600 13px 'Plus Jakarta Sans', sans-serif; cursor:pointer; padding: 8px 0;">Clear location</button>
+            <button class="location-clear-btn" type="button" id="clear-location-btn">Clear location</button>
           </div>
         </div>
       </div>
@@ -101,10 +109,10 @@
         <p class="ai-disclosure">AI reads your request to match today’s menu. For allergies or medical dietary needs, check with the shop directly.</p>
       </form>
       <div class="ai-results hidden" id="ai-results" aria-live="polite"></div>
-      <div class="filter-row" role="tablist" aria-label="Filter listings">
-        <button class="filter active" data-filter="All">All finds <span id="count-all">0</span></button>
-        <button class="filter" data-filter="Favorites">🔔 My Alerts <span id="count-favorites" class="alert-count-pill">0</span></button>
-        <button class="filter" data-filter="Bakery">Bakery</button><button class="filter" data-filter="Cafe">Cafés</button>
+      <div class="filter-row" role="group" aria-label="Filter listings">
+        <button type="button" class="filter active" data-filter="All" aria-pressed="true">All finds <span id="count-all">0</span></button>
+        <button type="button" class="filter" data-filter="Favorites" aria-pressed="false">🔔 My Alerts <span id="count-favorites" class="alert-count-pill">0</span></button>
+        <button type="button" class="filter" data-filter="Bakery" aria-pressed="false">Bakery</button><button type="button" class="filter" data-filter="Cafe" aria-pressed="false">Cafés</button>
         <span class="filter-spacer"></span>
         <div class="view-switch-wrap" role="group" aria-label="View toggle">
           <button type="button" class="view-btn active" id="view-grid-btn" aria-pressed="true">⊞ Grid</button>
@@ -120,9 +128,18 @@
         <button type="button" class="dietary-pill" data-dietary="Gluten-Free">🌾 Gluten-Free</button>
         <button type="button" class="dietary-pill" data-dietary="Halal">✨ Halal</button>
       </div>
+      <div class="results-status-bar hidden" id="results-status" aria-live="polite">
+        <span id="results-status-text"></span>
+        <button type="button" class="results-reset-btn" id="results-reset-btn">Clear filters</button>
+      </div>
       <div class="listing-grid" id="listing-grid" aria-live="polite"></div>
       <div id="map-view" class="map-container hidden" aria-label="Neighbourhood store map"></div>
-      <div class="empty-state hidden" id="empty-state"><div>🍃</div><h3>Nothing on the menu just yet</h3><p>Check back soon for a lovely local find.</p></div>
+      <div class="empty-state hidden" id="empty-state" aria-live="polite">
+        <div id="empty-state-icon">🍃</div>
+        <h3 id="empty-state-title">Nothing on the menu just yet</h3>
+        <p id="empty-state-copy">Check back soon for a lovely local find.</p>
+        <div id="empty-state-action"></div>
+      </div>
     </section>
 
     <section class="how-section" id="how">
@@ -152,7 +169,10 @@
   </main>
   <footer>
     <a class="brand footer-brand" href="/" aria-label="LastPlate home">
-      <img class="brand-logo-img" src="/images/logo-horizontal.png" alt="LastPlate" height="36">
+      <picture>
+        <source srcset="/images/logo-horizontal.webp" type="image/webp">
+        <img class="brand-logo-img" src="/images/logo-horizontal.png" alt="LastPlate" width="138" height="36" loading="lazy">
+      </picture>
     </a>
     <span>Good food goes again. © 2026 LastPlate</span>
     <div class="footer-links">

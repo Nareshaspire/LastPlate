@@ -30,6 +30,7 @@ export function createListingRoutes({ listingService, authMiddleware }) {
   router.post('/listings', authMiddleware.requirePermission('listings:write'), (req, res, next) => {
     try {
       const listing = listingService.create(req.auth, req.body);
+      res.setHeader('Location', `/api/listings/${listing.id}`);
       res.status(201).json({ listing });
     } catch (error) {
       next(error);

@@ -1,44 +1,8 @@
 import { hashToken } from '../lib/crypto.mjs';
 import { AuthenticationError, ForbiddenError } from '../lib/errors.mjs';
+import { ROLE_PERMISSIONS, getPermissionsForRole } from '../lib/permissions.mjs';
 
-export const ROLE_PERMISSIONS = {
-  owner: [
-    'org:read',
-    'org:write',
-    'stores:manage',
-    'members:manage',
-    'listings:read',
-    'listings:write',
-    'orders:read',
-    'orders:verify',
-    'orders:manage',
-    'analytics:read',
-    'audit:read',
-    'apikeys:manage',
-    'webhooks:manage'
-  ],
-  manager: [
-    'org:read',
-    'stores:manage',
-    'listings:read',
-    'listings:write',
-    'orders:read',
-    'orders:verify',
-    'orders:manage',
-    'analytics:read',
-    'audit:read'
-  ],
-  cashier: [
-    'org:read',
-    'listings:read',
-    'orders:read',
-    'orders:verify'
-  ]
-};
-
-export function getPermissionsForRole(role) {
-  return ROLE_PERMISSIONS[role] || [];
-}
+export { ROLE_PERMISSIONS, getPermissionsForRole };
 
 export function createAuthMiddleware({ db }) {
   function resolveAuth(req, _res, next) {
@@ -63,8 +27,13 @@ export function createAuthMiddleware({ db }) {
           return next(new AuthenticationError('Invalid or revoked API key.'));
         }
 
-        db.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?')
-          .run(new Date().toISOString(), keyRecord.id);
+        // Throttle last_used_at writes (avoid mutating DB on every safe/idempotent GET)
+        const isSafeMethod = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
+        const lastUsedMs = keyRecord.last_used_at ? new Date(keyRecord.last_used_at).getTime() : 0;
+        if (!isSafeMethod || !lastUsedMs || (Date.now() - lastUsedMs) > 5 * 60 * 1000) {
+          db.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?')
+            .run(new Date().toISOString(), keyRecord.id);
+        }
 
         let scopes = [];
         try {

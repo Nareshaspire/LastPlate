@@ -124,9 +124,31 @@ export function createAnalyticsService({ db }) {
     };
   }
 
+  function listOrganizationsOverview() {
+    return db.prepare(`
+      SELECT o.id, o.name, o.slug, o.plan, o.currency, o.created_at,
+             (SELECT COUNT(*) FROM stores s WHERE s.organization_id = o.id) AS store_count,
+             (SELECT COUNT(*) FROM organization_members m WHERE m.organization_id = o.id AND m.status = 'active') AS member_count,
+             (SELECT COUNT(*) FROM listings l WHERE l.organization_id = o.id AND l.status = 'active') AS active_listings
+      FROM organizations o
+      ORDER BY o.id ASC
+    `).all().map((row) => ({
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      plan: row.plan,
+      currency: row.currency,
+      createdAt: row.created_at,
+      storeCount: Number(row.store_count || 0),
+      memberCount: Number(row.member_count || 0),
+      activeListings: Number(row.active_listings || 0)
+    }));
+  }
+
   return {
     getOrganizationAnalytics,
     exportOrdersCsv,
-    getPlatformOverview
+    getPlatformOverview,
+    listOrganizationsOverview
   };
 }

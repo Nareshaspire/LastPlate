@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { isValidClientId } from '../lib/validators.mjs';
 
 const captureOrderSchema = z.object({
   orderId: z.union([z.string().trim().min(1).max(128), z.number().int().min(1)]).optional(),
@@ -8,7 +9,7 @@ const captureOrderSchema = z.object({
 
 function optionalClientId(req) {
   const raw = typeof req.headers['x-client-id'] === 'string' ? req.headers['x-client-id'].trim() : '';
-  return /^[a-zA-Z0-9_-]{12,128}$/.test(raw) ? raw : null;
+  return isValidClientId(raw) ? raw : null;
 }
 
 export function createOrderRoutes({ orderService, authMiddleware, idempotency }) {
@@ -26,6 +27,7 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
   router.post('/orders', idempotency, (req, res, next) => {
     try {
       const order = orderService.createDirectOrder(req.body, req.headers['idempotency-key'] || null, optionalClientId(req));
+      res.setHeader('Location', `/api/orders/${order.id}`);
       res.status(201).json({ order });
     } catch (error) {
       next(error);

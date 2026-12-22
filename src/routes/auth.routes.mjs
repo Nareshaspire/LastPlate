@@ -12,7 +12,9 @@ function regenerateSession(req) {
   });
 }
 
-export function createAuthRoutes({ authService, authMiddleware, authLimiter }) {
+export function createAuthRoutes({ authService, authMiddleware, authLimiter, config = {} }) {
+  const cookieName = config.sessionCookieName || 'connect.sid';
+  const secureCookie = Boolean(config.isProduction);
   const router = Router();
 
   router.post('/signup', authLimiter, async (req, res, next) => {
@@ -51,7 +53,7 @@ export function createAuthRoutes({ authService, authMiddleware, authLimiter }) {
 
   router.post('/logout', (req, res) => {
     req.session.destroy(() => {
-      res.clearCookie('connect.sid', { path: '/', httpOnly: true, sameSite: 'lax' });
+      res.clearCookie(cookieName, { path: '/', httpOnly: true, sameSite: 'lax', secure: secureCookie });
       res.json({ success: true });
     });
   });

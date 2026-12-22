@@ -48,6 +48,7 @@ export function createHealthRoutes({ db, config, metrics, authMiddleware }) {
   });
 
   router.get('/metrics', authMiddleware.requirePlatformAdmin, (req, res) => {
+    res.setHeader('Vary', 'Accept');
     const wantsPrometheus = req.query.format === 'prometheus' ||
       (req.headers.accept && req.headers.accept.includes('text/plain'));
     if (wantsPrometheus) {

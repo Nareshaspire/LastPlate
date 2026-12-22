@@ -18,6 +18,8 @@ export function createSecurityHeadersMiddleware(config) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
     res.setHeader('Content-Security-Policy', cspDirectives);
 
@@ -50,6 +52,12 @@ export function createOriginGuardMiddleware() {
       } catch {
         return next(new ForbiddenError('Invalid request Origin header.'));
       }
+      return next();
+    }
+
+    const fetchSite = req.headers['sec-fetch-site'];
+    if (typeof fetchSite === 'string' && fetchSite.toLowerCase() === 'cross-site') {
+      return next(new ForbiddenError('Cross-site state-changing request rejected.'));
     }
     return next();
   };
@@ -85,7 +93,7 @@ export function createRateLimiter({ maxRequests = 60, windowMs = 60000, keyPrefi
 
   return async (req, res, next) => {
     try {
-      const ip = req.ip || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown';
+      const ip = req.ip || req.socket?.remoteAddress || 'unknown';
       const key = `${keyPrefix}:${ip}`;
       const now = Date.now();
       const { count, resetTime } = await activeStore.increment(key, windowMs);

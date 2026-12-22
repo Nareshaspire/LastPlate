@@ -1,12 +1,12 @@
-const CACHE_NAME = 'lastplate-cache-v3';
+const CACHE_NAME = 'lastplate-cache-v8';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/flyer.html',
+  '/flyer.css',
   '/flyer.js',
+  '/docs.css',
   '/styles.css',
-  '/hackathon.css',
-  '/recommendation.css',
   '/seller-dashboard.css',
   '/app.js',
   '/js/utils.js',
@@ -14,9 +14,14 @@ const STATIC_ASSETS = [
   '/js/qr.js',
   '/js/storage.js',
   '/js/scanner.js',
+  '/js/seller-console.js',
+  '/js/lazy-assets.js',
   '/manifest.json',
   '/favicon.png',
   '/favicon-32.png',
+  '/images/logo.webp',
+  '/images/logo-horizontal.webp',
+  '/images/logo-icon-96.webp',
   '/images/logo.png',
   '/images/logo-horizontal.png',
   '/images/logo-icon.png'

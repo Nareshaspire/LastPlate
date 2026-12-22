@@ -11,6 +11,7 @@ import { AppError } from './lib/errors.mjs';
 import { createLogger } from './lib/logger.mjs';
 import { createMetrics } from './lib/metrics.mjs';
 import { createAuthMiddleware } from './middleware/auth.mjs';
+import { createCompressionMiddleware } from './middleware/compression.mjs';
 import { createIdempotencyMiddleware } from './middleware/idempotency.mjs';
 import { createRequestContextMiddleware } from './middleware/request-context.mjs';
 import {
@@ -28,6 +29,7 @@ import { createListingRoutes } from './routes/listings.routes.mjs';
 import { createOrderRoutes } from './routes/orders.routes.mjs';
 import { createOrgRoutes } from './routes/org.routes.mjs';
 import { createAiService } from './services/ai.service.mjs';
+import { createAlertsService } from './services/alerts.service.mjs';
 import { createAnalyticsService } from './services/analytics.service.mjs';
 import { createAuditService } from './services/audit.service.mjs';
 import { createAuthService } from './services/auth.service.mjs';
@@ -66,6 +68,7 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
     metrics
   });
   const aiService = createAiService({ db, config, logger, metrics });
+  const alertsService = createAlertsService({ db });
   const orgService = createOrgService({ db, audit: auditService, config });
   const analyticsService = createAnalyticsService({ db });
 
@@ -82,17 +85,20 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
   }
 
   app.use(createRequestContextMiddleware({ logger, metrics }));
+  app.use(createCompressionMiddleware());
   app.use(createSecurityHeadersMiddleware(config));
   app.use(express.json({ limit: '1mb' }));
   app.use(session({
+    name: config.sessionCookieName,
     store: sessionStore,
     secret: config.sessionSecrets,
     resave: false,
     saveUninitialized: false,
     cookie: {
+      path: '/',
       sameSite: 'lax',
       httpOnly: true,
-      secure: config.isProduction ? 'auto' : false,
+      secure: config.isProduction,
       maxAge: 1000 * 60 * 60 * 24 * 7
     }
   }));
@@ -102,22 +108,37 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
 
   app.use('/api', createHealthRoutes({ db, config, metrics, authMiddleware }));
   app.use('/api/docs', createDocsRoutes());
-  app.use('/api/auth', createAuthRoutes({ authService, authMiddleware, authLimiter }));
+  app.use('/api/auth', createAuthRoutes({ authService, authMiddleware, authLimiter, config }));
   app.use('/api', createListingRoutes({ listingService, authMiddleware }));
   app.use('/api', createOrderRoutes({ orderService, authMiddleware, idempotency }));
   app.use('/api/ai', createAiRoutes({ aiService, config, aiLimiter, authMiddleware }));
-  app.use('/api/alerts', createAlertsRoutes({ db }));
+  app.use('/api/alerts', createAlertsRoutes({ alertsService }));
   app.use('/api/org', createOrgRoutes({ orgService, analyticsService, auditService, webhookService, authMiddleware }));
-  app.use('/api/admin', createAdminRoutes({ db, analyticsService, auditService, authMiddleware }));
+  app.use('/api/admin', createAdminRoutes({ analyticsService, auditService, authMiddleware }));
 
   // Unknown API routes return structured 404 JSON instead of index.html
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.', code: 'NOT_FOUND' });
   });
 
-  app.use(express.static(config.publicDir));
-  app.get(/^(?!\/api).+/, (_req, res) => {
+  app.use(express.static(config.publicDir, {
+    maxAge: '7d',
+    etag: true,
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('.html') || filePath.endsWith('sw.js')) {
+        res.setHeader('Cache-Control', 'no-cache');
+      } else if (/\.(?:png|webp|avif|svg|ico|jpg|jpeg)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    }
+  }));
+  // Serve SPA shell only for extensionless non-API routes so missing assets return 404
+  app.get(/^\/(?!api\b)[^.]*$/, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(join(config.publicDir, 'index.html'));
+  });
+  app.use((_req, res) => {
+    res.status(404).type('text/plain').send('Not found');
   });
 
   app.use((error, req, res, _next) => {

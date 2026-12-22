@@ -696,6 +696,13 @@ const openApiSpec = {
   }
 };
 
+function escapeHtml(value) {
+  return String(value ?? '').replace(
+    /[&<>"']/g,
+    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]
+  );
+}
+
 export function createDocsRoutes() {
   const router = Router();
 
@@ -707,10 +714,10 @@ export function createDocsRoutes() {
     const rows = Object.entries(openApiSpec.paths).flatMap(([path, methods]) =>
       Object.entries(methods).map(([method, meta]) => `
         <tr>
-          <td><span class="method ${method}">${method.toUpperCase()}</span></td>
-          <td><code>/api${path}</code></td>
-          <td>${(meta.tags || []).join(', ')}</td>
-          <td>${meta.summary || ''}</td>
+          <td><span class="method ${escapeHtml(method)}">${escapeHtml(method.toUpperCase())}</span></td>
+          <td><code>/api${escapeHtml(path)}</code></td>
+          <td>${escapeHtml((meta.tags || []).join(', '))}</td>
+          <td>${escapeHtml(meta.summary || '')}</td>
         </tr>
       `)
     ).join('');
@@ -721,29 +728,12 @@ export function createDocsRoutes() {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LastPlate Enterprise API Reference</title>
-  <style>
-    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 32px; background: #f7f6f1; color: #19241f; }
-    .wrap { max-width: 1020px; margin: 0 auto; background: #fffefa; border: 1px solid rgba(41,80,59,.14); border-radius: 16px; padding: 28px; }
-    h1 { margin: 0 0 8px; color: #29503b; }
-    p { color: #5d6b5b; margin: 0 0 20px; }
-    .links { margin-bottom: 20px; display: flex; gap: 12px; flex-wrap: wrap; }
-    .btn { display: inline-block; padding: 8px 14px; border-radius: 8px; background: #29503b; color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; }
-    .btn.alt { background: #eef5eb; color: #1d3528; }
-    table { width: 100%; border-collapse: collapse; font-size: 14px; }
-    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e7e5dc; }
-    th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #5d6b5b; }
-    .method { display: inline-block; padding: 3px 8px; border-radius: 6px; font-weight: 700; font-size: 11px; }
-    .get { background: #e3f2e8; color: #1f5c35; }
-    .post { background: #e3ecfa; color: #1d468a; }
-    .patch { background: #fbf0da; color: #8c5a12; }
-    .delete { background: #fbe4e4; color: #8f2222; }
-    code { font-family: ui-monospace, monospace; font-size: 13px; }
-  </style>
+  <link rel="stylesheet" href="/docs.css">
 </head>
 <body>
   <div class="wrap">
-    <h1>${openApiSpec.info.title} <small style="font-size:14px;color:#5d6b5b;">v${openApiSpec.info.version}</small></h1>
-    <p>${openApiSpec.info.description}</p>
+    <h1>${escapeHtml(openApiSpec.info.title)} <small>v${escapeHtml(openApiSpec.info.version)}</small></h1>
+    <p>${escapeHtml(openApiSpec.info.description)}</p>
     <div class="links">
       <a class="btn" href="/api/docs/openapi.json">Download OpenAPI 3.1 JSON</a>
       <a class="btn alt" href="/api/health/ready">Readiness Probe</a>

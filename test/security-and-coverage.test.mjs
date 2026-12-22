@@ -130,7 +130,13 @@ test('Admin endpoints enforce platform_admin RBAC; logout destroys session; swit
 
     const orgs = await realFetch(`${baseUrl}/api/admin/organizations`, { headers: { cookie: cookieA } });
     assert.equal(orgs.status, 200);
-    assert.ok(Array.isArray((await orgs.json()).organizations));
+    const orgList = (await orgs.json()).organizations;
+    assert.ok(Array.isArray(orgList) && orgList.length >= 2);
+    assert.equal(typeof orgList[0].storeCount, 'number');
+    assert.equal(typeof orgList[0].memberCount, 'number');
+    assert.equal(typeof orgList[0].activeListings, 'number');
+    assert.ok(orgList[0].createdAt);
+    assert.equal(orgList[0].store_count, undefined);
 
     const logs = await realFetch(`${baseUrl}/api/admin/audit-logs`, { headers: { cookie: cookieA } });
     assert.equal(logs.status, 200);
@@ -184,6 +190,7 @@ test('DELETE /api/listings/:id soft-deletes and PATCH /api/orders/:id/status tra
     });
     assert.equal(createdRes.status, 201);
     const { listing } = await createdRes.json();
+    assert.equal(createdRes.headers.get('location'), `/api/listings/${listing.id}`);
 
     // Order 1 unit -> stock drops to 1
     const order1 = await (await realFetch(`${baseUrl}/api/orders/create`, {
@@ -524,6 +531,16 @@ test('Origin guard rejects cross-origin writes; rate limiter returns 429', async
     });
     assert.equal(badOrigin.status, 403);
 
+    const badFetchSite = await realFetch(`${baseUrl}/api/ai/recommend`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'sec-fetch-site': 'cross-site'
+      },
+      body: JSON.stringify({ query: 'pastry' })
+    });
+    assert.equal(badFetchSite.status, 403);
+
     // Direct unit check for createRateLimiter (config.isTest raises app-level limits during node --test)
     const limiter = createRateLimiter({ maxRequests: 2, windowMs: 60_000, keyPrefix: 'unit-rl' });
     const makeRes = () => ({ headers: {}, setHeader(k, v) { this.headers[k] = v; } });
@@ -582,7 +599,20 @@ test('XSS regression: single quote in shop name cannot produce inline JS executi
     assert.doesNotMatch(flyerHtml, /\bon(click|error|load|change|submit|keydown)=/i);
     assert.doesNotMatch(flyerHtml, /<script(?![^>]*\bsrc=)[^>]*>/i);
     assert.doesNotMatch(indexHtml, /\bon(click|error|load|change|submit|keydown)=/i);
+    assert.doesNotMatch(indexHtml, /style="/i);
+    assert.doesNotMatch(flyerHtml, /style="|<style/i);
     assert.match(appJs, /data-favorite-shop="\$\{escapeHTML\(listing\.shop\)\}"/);
+
+    // Missing static assets must return 404 (not SPA index.html), and static CSS carries Cache-Control
+    const missingAsset = await realFetch(`${baseUrl}/does-not-exist.png`);
+    assert.equal(missingAsset.status, 404);
+    const cssRes = await realFetch(`${baseUrl}/styles.css`);
+    assert.equal(cssRes.status, 200);
+    assert.ok(cssRes.headers.get('cache-control'));
+    const htmlRes = await realFetch(`${baseUrl}/`);
+    assert.match(htmlRes.headers.get('cache-control') || '', /no-cache/);
+    const metricsUnauth = await realFetch(`${baseUrl}/api/metrics`, { headers: { accept: 'text/plain' } });
+    assert.equal(metricsUnauth.status, 401);
   } finally {
     await ctx.close();
   }
@@ -625,10 +655,9 @@ test('Server-backed buyer order history (/api/orders/mine) and drop alerts (/api
     const alertsB = await (await realFetch(`${baseUrl}/api/alerts`, { headers: { 'x-client-id': clientB } })).json();
     assert.deepEqual(alertsB.shops, []);
 
-    const delAlert = await realFetch(`${baseUrl}/api/alerts`, {
+    const delAlert = await realFetch(`${baseUrl}/api/alerts?shop=${encodeURIComponent('Morrow & Rye')}`, {
       method: 'DELETE',
-      headers: { 'content-type': 'application/json', 'x-client-id': clientA },
-      body: JSON.stringify({ shop: 'Morrow & Rye' })
+      headers: { 'x-client-id': clientA }
     });
     assert.equal(delAlert.status, 200);
     assert.deepEqual((await delAlert.json()).shops, []);

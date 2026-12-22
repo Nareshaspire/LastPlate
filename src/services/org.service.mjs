@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { encryptSecret, generateApiKey, generateWebhookSecret } from '../lib/crypto.mjs';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.mjs';
 import { assertSafeWebhookUrl } from '../lib/url-guard.mjs';
-import { ROLE_PERMISSIONS } from '../middleware/auth.mjs';
+import { ROLE_PERMISSIONS } from '../lib/permissions.mjs';
 
 const ALLOWED_API_KEY_SCOPES = new Set(Object.values(ROLE_PERMISSIONS).flat());
 

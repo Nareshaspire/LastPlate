@@ -72,6 +72,7 @@ export function loadConfig(overrides = {}) {
     databasePath: parsed.DATABASE_PATH || join(projectRoot, 'lastplate.db'),
     currency: parsed.CURRENCY.toUpperCase(),
     sessionSecrets: effectiveSessionSecrets,
+    sessionCookieName: parsed.NODE_ENV === 'production' ? '__Host-lp.sid' : 'connect.sid',
     webhookEncryptionKeys,
     usingDefaultSessionSecret: parsed.SESSION_SECRET === 'lastplate-dev-session-secret-change-me',
     openaiApiKey: parsed.OPENAI_API_KEY,

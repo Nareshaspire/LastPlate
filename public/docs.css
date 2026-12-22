@@ -1,0 +1,91 @@
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  margin: 0;
+  padding: 32px;
+  background: #f7f6f1;
+  color: #19241f;
+}
+
+.wrap {
+  max-width: 1020px;
+  margin: 0 auto;
+  background: #fffefa;
+  border: 1px solid rgba(41, 80, 59, 0.14);
+  border-radius: 16px;
+  padding: 28px;
+}
+
+h1 {
+  margin: 0 0 8px;
+  color: #29503b;
+}
+
+h1 small {
+  font-size: 14px;
+  color: #5d6b5b;
+}
+
+p {
+  color: #5d6b5b;
+  margin: 0 0 20px;
+}
+
+.links {
+  margin-bottom: 20px;
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.btn {
+  display: inline-block;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #29503b;
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.btn.alt {
+  background: #eef5eb;
+  color: #1d3528;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+th, td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid #e7e5dc;
+}
+
+th {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #5d6b5b;
+}
+
+.method {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.get { background: #e3f2e8; color: #1f5c35; }
+.post { background: #e3ecfa; color: #1d468a; }
+.patch { background: #fbf0da; color: #8c5a12; }
+.delete { background: #fbe4e4; color: #8f2222; }
+
+code {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+}

@@ -22,6 +22,7 @@ export function createOrgRoutes({ orgService, analyticsService, auditService, we
   router.post('/stores', authMiddleware.requirePermission('stores:manage'), (req, res, next) => {
     try {
       const store = orgService.createStore(req.auth, req.body);
+      res.setHeader('Location', `/api/org/stores/${store.id}`);
       res.status(201).json({ store });
     } catch (error) {
       next(error);
@@ -48,6 +49,7 @@ export function createOrgRoutes({ orgService, analyticsService, auditService, we
   router.post('/members', authMiddleware.requirePermission('members:manage'), async (req, res, next) => {
     try {
       const member = await orgService.addMember(req.auth, req.body);
+      res.setHeader('Location', `/api/org/members/${member.id}`);
       res.status(201).json({ member });
     } catch (error) {
       next(error);
@@ -113,6 +115,7 @@ export function createOrgRoutes({ orgService, analyticsService, auditService, we
   router.post('/api-keys', authMiddleware.requirePermission('apikeys:manage'), (req, res, next) => {
     try {
       const created = orgService.createApiKey(req.auth, req.body);
+      res.setHeader('Location', `/api/org/api-keys/${created.apiKey.id}`);
       res.status(201).json(created);
     } catch (error) {
       next(error);
@@ -138,6 +141,7 @@ export function createOrgRoutes({ orgService, analyticsService, auditService, we
   router.post('/webhooks', authMiddleware.requirePermission('webhooks:manage'), (req, res, next) => {
     try {
       const created = orgService.createWebhook(req.auth, req.body);
+      res.setHeader('Location', `/api/org/webhooks/${created.webhook.id}`);
       res.status(201).json(created);
     } catch (error) {
       next(error);

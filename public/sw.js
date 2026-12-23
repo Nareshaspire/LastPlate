@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lastplate-cache-v14';
+const CACHE_NAME = 'lastplate-cache-v16';
 const API_CACHE_NAME = 'lastplate-api-v1';
 const CACHEABLE_PUBLIC_API_PATHS = new Set(['/api/listings', '/api/config']);
 const STATIC_ASSETS = [

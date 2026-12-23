@@ -298,11 +298,6 @@ async function toggleFavoriteShop(shopName, btnEl) {
   } else {
     favs.push(shopName);
     active = true;
-    if ('Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission().then((perm) => {
-        if (perm === 'granted') notify(`🔔 Notifications enabled for ${shopName}!`);
-      });
-    }
   }
   setFavoriteShops(favs);
   updateFavoritesBadge();
@@ -349,10 +344,14 @@ function checkActiveDropAlerts() {
 }
 
 const ORDER_STATUS_LABELS = {
+  created: '◷ Pending checkout',
+  capturing: '◷ Confirming payment',
   reserved: '◷ Reserved',
   paid: '✓ Paid',
   ready: '● Ready for pickup',
   picked_up: '✓ Picked up',
+  refund_pending: '↺ Refund in progress',
+  manual_review: '⚠ Under review',
   cancelled: '✕ Cancelled',
   expired: '⏱ Expired'
 };
@@ -790,9 +789,10 @@ async function renderMyPickups() {
         <div class="user-impact-title">🌱 Your Food Rescue Impact</div>
         <div class="user-impact-stats">
           <div><strong>${pickups.reduce((acc, t) => acc + (Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : 0), 0)}</strong><span>Meals saved</span></div>
-          <div><strong>$${(pickups.reduce((acc, t) => acc + (Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : 0), 0) * 14.5).toFixed(0)}</strong><span>Dollars saved</span></div>
+          <div><strong>$${(pickups.reduce((acc, t) => acc + (Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : 0), 0) * 14.5).toFixed(0)}</strong><span>Est. saved*</span></div>
           <div><strong>${(pickups.reduce((acc, t) => acc + (Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : 0), 0) * Number(state.config?.co2KgPerMeal ?? 2.45)).toFixed(1)} kg</strong><span>CO₂ diverted*</span></div>
         </div>
+        <p class="demo-note">*Estimated from average bundle savings and ${Number(state.config?.co2KgPerMeal ?? 2.45).toFixed(2)} kg CO₂ per meal.</p>
         <button type="button" class="user-impact-share-btn" id="share-my-impact-btn">Share My Eco-Impact ↗</button>
       </div>` : ''}
     <div class="my-pickups-list">
@@ -1118,6 +1118,7 @@ async function init() {
     await refreshListings();
     checkActiveDropAlerts();
     if (window.location.hash === '#about') renderAboutUs();
+    else if (window.location.hash === '#mypickups') renderMyPickups();
   } catch (error) {
     notify(error.message);
   }

@@ -83,12 +83,13 @@ export function createOrgRoutes({ orgService, analyticsService, auditService, we
 
   router.get('/orders/export', authMiddleware.requirePermission('orders:read'), (req, res, next) => {
     try {
-      const csv = analyticsService.exportOrdersCsv(req.auth.activeOrg.id);
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="lastplate-orders-${req.auth.activeOrg.slug}.csv"`);
-      res.send(csv);
+      analyticsService.streamOrdersCsv(req.auth.activeOrg.id, (chunk) => res.write(chunk));
+      res.end();
     } catch (error) {
-      next(error);
+      if (!res.headersSent) next(error);
+      else res.end();
     }
   });
 

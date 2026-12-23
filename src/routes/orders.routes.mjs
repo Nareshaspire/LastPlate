@@ -75,7 +75,11 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
   router.get('/seller/orders', authMiddleware.requirePermission('orders:read'), (req, res, next) => {
     try {
       const { limit, offset } = parsePagination(req.query, { defaultLimit: 50, maxLimit: 100 });
-      const orders = orderService.listForOrganization(req.auth, { limit, offset });
+      const orders = orderService.listForOrganization(req.auth, {
+        limit,
+        offset,
+        status: req.query.status || null
+      });
       res.json({ orders });
     } catch (error) {
       next(error);

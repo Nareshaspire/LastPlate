@@ -511,3 +511,69 @@ test('Feature 1: merchant inline edit (PATCH) and 1-tap repost preserve snapshot
     await ctx.close();
   }
 });
+
+test('Feature 2: seller orders status filter (manual_review / invalid 400) and streaming CSV export', async () => {
+  const ctx = await startTestApp();
+  try {
+    const { baseUrl, instance } = ctx;
+    const signupA = await realFetch(`${baseUrl}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Ops Bakery A', email: 'opsa@example.com', password: 'Password123!' })
+    });
+    const cookieA = extractCookies(signupA);
+    const orgA = await signupA.json();
+
+    const listingA = (await (await realFetch(`${baseUrl}/api/listings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: cookieA },
+      body: JSON.stringify({
+        title: 'Ops Test Bundle',
+        description: 'Fresh items for ops reconciliation testing.',
+        category: 'Bakery',
+        price: 9,
+        originalValue: 20,
+        quantity: 5,
+        pickupBy: 'Today, 8:00 pm',
+        address: '10 Ops Way'
+      })
+    })).json()).listing;
+
+    const order1 = (await (await realFetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ listingId: listingA.id, quantity: 1, buyerName: '=SUM(1,2)' })
+    })).json()).order;
+    const order2 = (await (await realFetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ listingId: listingA.id, quantity: 1, buyerName: 'Normal Buyer' })
+    })).json()).order;
+
+    // Flag order1 as manual_review directly
+    instance.db.prepare("UPDATE orders SET status = 'manual_review' WHERE id = ?").run(order1.id);
+
+    // Invalid status filter -> 400
+    assert.equal((await realFetch(`${baseUrl}/api/seller/orders?status=bogus`, { headers: { cookie: cookieA } })).status, 400);
+
+    // ?status=manual_review returns only order1 for orgA
+    const mrRes = await realFetch(`${baseUrl}/api/seller/orders?status=manual_review`, { headers: { cookie: cookieA } });
+    assert.equal(mrRes.status, 200);
+    const mrOrders = (await mrRes.json()).orders;
+    assert.equal(mrOrders.length, 1);
+    assert.equal(mrOrders[0].id, order1.id);
+    assert.equal(mrOrders[0].organizationId, orgA.organization.id);
+
+    // Streaming CSV returns both rows and neutralizes formula injection
+    const csvRes = await realFetch(`${baseUrl}/api/org/orders/export`, { headers: { cookie: cookieA } });
+    assert.equal(csvRes.status, 200);
+    const csv = await csvRes.text();
+    const lines = csv.trim().split('\n');
+    assert.equal(lines.length, 3); // header + 2 orders
+    assert.ok(csv.includes("'=SUM(1,2)"));
+    assert.ok(csv.includes('Normal Buyer'));
+    assert.ok(csv.includes(order2.pickupCode));
+  } finally {
+    await ctx.close();
+  }
+});

@@ -535,31 +535,38 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     };
   }
 
-  function listForOrganization(auth, { limit = 50, offset = 0 } = {}) {
+  function listForOrganization(auth, { limit = 50, offset = 0, status = null } = {}) {
     const orgId = auth.activeOrg.id;
     const storeScope = auth.activeOrg.storeId;
-    const rows = storeScope
-      ? db.prepare(`
-          SELECT o.*, l.title AS listing_title, l.pickup_by, l.address, s.name AS store_name
-          FROM orders o
-          JOIN listings l ON l.id = o.listing_id
-          LEFT JOIN stores s ON s.id = o.store_id
-          WHERE COALESCE(o.organization_id, l.organization_id) = ?
-            AND COALESCE(o.store_id, l.store_id) = ?
-            AND o.status != 'created'
-          ORDER BY o.created_at DESC
-          LIMIT ? OFFSET ?
-        `).all(orgId, storeScope, limit, offset)
-      : db.prepare(`
-          SELECT o.*, l.title AS listing_title, l.pickup_by, l.address, s.name AS store_name
-          FROM orders o
-          JOIN listings l ON l.id = o.listing_id
-          LEFT JOIN stores s ON s.id = o.store_id
-          WHERE COALESCE(o.organization_id, l.organization_id) = ?
-            AND o.status != 'created'
-          ORDER BY o.created_at DESC
-          LIMIT ? OFFSET ?
-        `).all(orgId, limit, offset);
+    const conditions = ['COALESCE(o.organization_id, l.organization_id) = ?'];
+    const params = [orgId];
+
+    if (storeScope) {
+      conditions.push('COALESCE(o.store_id, l.store_id) = ?');
+      params.push(storeScope);
+    }
+
+    if (status && status !== 'all') {
+      const normalized = String(status).trim().toLowerCase();
+      if (!Object.hasOwn(ORDER_TRANSITIONS, normalized)) {
+        throw new ValidationError(`Invalid order status filter: ${normalized}`);
+      }
+      conditions.push('o.status = ?');
+      params.push(normalized);
+    } else {
+      conditions.push("o.status != 'created'");
+    }
+
+    params.push(limit, offset);
+    const rows = db.prepare(`
+      SELECT o.*, l.title AS listing_title, l.pickup_by, l.address, s.name AS store_name
+      FROM orders o
+      JOIN listings l ON l.id = o.listing_id
+      LEFT JOIN stores s ON s.id = o.store_id
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY o.created_at DESC
+      LIMIT ? OFFSET ?
+    `).all(...params);
 
     return rows.map(formatOrder);
   }

@@ -230,6 +230,8 @@ export function createSellerConsole({
 
     const activeCount = listings.filter((listing) => listing.status === 'active').length;
     const pendingCount = orders.filter((order) => ['reserved', 'paid', 'ready'].includes(order.status)).length;
+    const attentionCount = orders.filter((order) => ['manual_review', 'refund_pending', 'capturing'].includes(order.status)).length;
+    const completedCount = orders.filter((order) => ['picked_up', 'cancelled', 'expired'].includes(order.status)).length;
     const analytics = analyticsResult?.analytics || {
       recoveredRevenue: orders.filter((o) => o.status !== 'cancelled').reduce((acc, o) => acc + Number(o.total || 0), 0),
       mealsRescued: orders.filter((o) => o.status !== 'cancelled').reduce((acc, o) => acc + (Number.isFinite(Number(o.quantity)) ? Number(o.quantity) : 0), 0),
@@ -287,8 +289,22 @@ export function createSellerConsole({
           <div class="seller-dashboard-list">${listings.length ? listings.map((listing) => `<article class="seller-dashboard-item seller-listing-item" data-listing-card="${listing.id}"><div class="seller-listing-main"><div><h4>${escapeHTML(listing.title)}</h4><p>${escapeHTML(listing.storeName || listing.shop)} · ${escapeHTML(listing.category)} · ${money(listing.price)} · ${listing.quantity} left · ${escapeHTML(listing.pickupBy)}</p></div><div class="seller-item-actions">${canWriteListings ? `<button type="button" data-listing-edit="${listing.id}">Edit</button><button type="button" data-listing-repost="${listing.id}">Repost</button><button type="button" data-listing-${listing.status === 'active' ? 'deactivate' : 'activate'}="${listing.id}">${listing.status === 'active' ? 'Mark sold out' : 'Reopen'}</button>` : ''}</div></div>${canWriteListings ? `<form class="listing-inline-edit hidden" data-edit-form="${listing.id}"><label><span>Price</span><input class="form-control" name="price" type="number" min="0.5" max="500" step="0.5" value="${Number(listing.price || 0)}" required></label><label><span>Qty</span><input class="form-control" name="quantity" type="number" min="0" max="100" step="1" value="${Number(listing.quantity || 0)}" required></label><label><span>Pick up by</span><input class="form-control" name="pickupBy" value="${escapeHTML(listing.pickupBy || '')}" required></label><div class="listing-inline-edit-actions"><button type="submit" class="button button-dark">Save</button><button type="button" data-listing-edit-cancel="${listing.id}">Cancel</button></div></form>` : ''}</article>`).join('') : '<div class="seller-empty">No listings yet. Add one to put surplus on the menu.</div>'}</div>
         </section>
         <section class="seller-dashboard-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;"><h3 style="margin:0;">Pickup orders</h3><a href="/api/org/orders/export" class="seller-dashboard-link">Export CSV ↗</a></div>
-          <div class="seller-dashboard-list">${orders.length ? orders.map((order) => `<article class="seller-dashboard-item"><div><h4>${escapeHTML(order.title || order.listingTitle || 'Pickup order')}</h4><p><span class="seller-order-code">${escapeHTML(order.pickupCode || '—')}</span> · <span class="status-pill" data-status="${escapeHTML(order.status)}">${escapeHTML(formatStatusLabel(order.status))}</span> · ${money(order.total || 0)}${order.storeName ? ` · ${escapeHTML(order.storeName)}` : ''}</p></div><div class="seller-order-actions">${canManageOrders ? `<button type="button" data-order-picked-up="${order.id}" ${['picked_up', 'cancelled', 'expired'].includes(order.status) ? 'disabled' : ''}>Mark picked up</button><button type="button" data-order-cancel="${order.id}" ${['picked_up', 'cancelled', 'expired'].includes(order.status) ? 'disabled' : ''}>Cancel</button>` : ''}</div></article>`).join('') : '<div class="seller-empty">No pickup orders yet.</div>'}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;"><h3 style="margin:0;">Pickup orders</h3><a href="/api/org/orders/export" class="seller-dashboard-link">Export CSV ↗</a></div>
+          ${attentionCount > 0 ? `<div class="order-ops-alert" role="status"><strong>${attentionCount} order${attentionCount === 1 ? '' : 's'} need${attentionCount === 1 ? 's' : ''} attention</strong> (payment verification, refund in progress, or manual review).</div>` : ''}
+          <div class="order-filter-pills" role="group" aria-label="Filter pickup orders">
+            <button type="button" class="order-filter-pill active" data-order-filter="all" aria-pressed="true">All (${orders.length})</button>
+            <button type="button" class="order-filter-pill" data-order-filter="active" aria-pressed="false">Active (${pendingCount})</button>
+            <button type="button" class="order-filter-pill${attentionCount > 0 ? ' has-alert' : ''}" data-order-filter="attention" aria-pressed="false">Needs attention (${attentionCount})</button>
+            <button type="button" class="order-filter-pill" data-order-filter="completed" aria-pressed="false">Completed (${completedCount})</button>
+          </div>
+          <div class="seller-dashboard-list" id="seller-orders-list">${orders.length ? orders.map((order) => {
+            const group = ['manual_review', 'refund_pending', 'capturing'].includes(order.status)
+              ? 'attention'
+              : ['picked_up', 'cancelled', 'expired'].includes(order.status)
+                ? 'completed'
+                : 'active';
+            return `<article class="seller-dashboard-item" data-order-group="${group}"><div><h4>${escapeHTML(order.title || order.listingTitle || 'Pickup order')}</h4><p><span class="seller-order-code">${escapeHTML(order.pickupCode || '—')}</span> · <span class="status-pill" data-status="${escapeHTML(order.status)}">${escapeHTML(formatStatusLabel(order.status))}</span> · ${money(order.total || 0)}${order.storeName ? ` · ${escapeHTML(order.storeName)}` : ''}</p></div><div class="seller-order-actions">${canManageOrders ? `<button type="button" data-order-picked-up="${order.id}" ${['picked_up', 'cancelled', 'expired', 'refund_pending'].includes(order.status) ? 'disabled' : ''}>Mark picked up</button><button type="button" data-order-cancel="${order.id}" ${['picked_up', 'cancelled', 'expired', 'refund_pending'].includes(order.status) ? 'disabled' : ''}>Cancel</button>` : ''}</div></article>`;
+          }).join('') : '<div class="seller-empty">No pickup orders yet.</div>'}</div>
         </section>
       </div>
 
@@ -469,6 +485,20 @@ export function createSellerConsole({
       const id = listingBtn.dataset.listingDeactivate || listingBtn.dataset.listingActivate;
       const status = listingBtn.dataset.listingDeactivate ? 'inactive' : 'active';
       try { await api(`/api/listings/${id}`, { status }, 'PATCH'); await refreshListings(); await openSeller('overview'); } catch (error) { notify(error.message); }
+      return;
+    }
+
+    const orderFilterBtn = event.target.closest('[data-order-filter]');
+    if (orderFilterBtn) {
+      const mode = orderFilterBtn.dataset.orderFilter;
+      drawerContent.querySelectorAll('[data-order-filter]').forEach((b) => {
+        const isActive = b.dataset.orderFilter === mode;
+        b.classList.toggle('active', isActive);
+        b.setAttribute('aria-pressed', String(isActive));
+      });
+      drawerContent.querySelectorAll('#seller-orders-list [data-order-group]').forEach((row) => {
+        row.classList.toggle('hidden', mode !== 'all' && row.dataset.orderGroup !== mode);
+      });
       return;
     }
 

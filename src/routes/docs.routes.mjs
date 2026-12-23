@@ -440,7 +440,12 @@ const openApiSpec = {
         summary: 'List organization/store-scoped orders (requires orders:read)',
         tags: ['Merchant'],
         security: authSecurity,
-        responses: { 200: { description: 'Merchant orders' }, 401: errorResponse, 403: errorResponse }
+        parameters: [
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['created', 'capturing', 'reserved', 'paid', 'refund_pending', 'ready', 'manual_review', 'picked_up', 'cancelled', 'expired'] } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } },
+          { name: 'offset', in: 'query', schema: { type: 'integer', minimum: 0 } }
+        ],
+        responses: { 200: { description: 'Merchant orders' }, 400: errorResponse, 401: errorResponse, 403: errorResponse }
       }
     },
     '/orders/{id}/status': {

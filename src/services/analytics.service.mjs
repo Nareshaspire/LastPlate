@@ -73,8 +73,25 @@ export function createAnalyticsService({ db }) {
     };
   }
 
-  function exportOrdersCsv(organizationId) {
-    const rows = db.prepare(`
+  const CSV_HEADERS = ['Order ID', 'Pickup Code', 'Status', 'Store', 'Listing', 'Buyer', 'Quantity', 'Total', 'Created At', 'Verified At'];
+
+  function formatCsvOrderRow(r) {
+    return [
+      r.id,
+      r.pickup_code,
+      r.status,
+      r.store_name,
+      r.listing_title,
+      r.buyer_name,
+      r.quantity,
+      Number(r.total || 0).toFixed(2),
+      r.created_at,
+      r.verified_at || ''
+    ].map(csvEscape).join(',');
+  }
+
+  function prepareOrdersCsvStatement(organizationId) {
+    return db.prepare(`
       SELECT o.id, o.pickup_code, o.status, o.buyer_name, o.quantity, o.total,
              COALESCE(o.listing_title_snapshot, l.title) AS listing_title,
              COALESCE(s.name, 'Main') AS store_name,
@@ -84,25 +101,23 @@ export function createAnalyticsService({ db }) {
       LEFT JOIN stores s ON s.id = o.store_id
       WHERE o.organization_id = ? AND o.status != 'created'
       ORDER BY o.created_at DESC
-    `).all(organizationId);
+    `);
+  }
 
-    const headers = ['Order ID', 'Pickup Code', 'Status', 'Store', 'Listing', 'Buyer', 'Quantity', 'Total', 'Created At', 'Verified At'];
-    const lines = [headers.join(',')];
-    for (const r of rows) {
-      lines.push([
-        r.id,
-        r.pickup_code,
-        r.status,
-        r.store_name,
-        r.listing_title,
-        r.buyer_name,
-        r.quantity,
-        Number(r.total || 0).toFixed(2),
-        r.created_at,
-        r.verified_at || ''
-      ].map(csvEscape).join(','));
+  function streamOrdersCsv(organizationId, writeLine) {
+    writeLine(CSV_HEADERS.join(','));
+    let rowCount = 0;
+    for (const r of prepareOrdersCsvStatement(organizationId).iterate(organizationId)) {
+      writeLine(`\n${formatCsvOrderRow(r)}`);
+      rowCount += 1;
     }
-    return lines.join('\n');
+    return rowCount;
+  }
+
+  function exportOrdersCsv(organizationId) {
+    const chunks = [];
+    streamOrdersCsv(organizationId, (chunk) => chunks.push(chunk));
+    return chunks.join('');
   }
 
   function getPlatformOverview() {
@@ -149,6 +164,7 @@ export function createAnalyticsService({ db }) {
   return {
     getOrganizationAnalytics,
     exportOrdersCsv,
+    streamOrdersCsv,
     getPlatformOverview,
     listOrganizationsOverview
   };

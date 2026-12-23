@@ -285,6 +285,30 @@ const openApiSpec = {
         responses: { 200: { description: 'Listing marked inactive' }, 401: errorResponse, 403: errorResponse, 404: errorResponse }
       }
     },
+    '/listings/{id}/repost': {
+      post: {
+        summary: 'Clone an existing org listing into a fresh active bundle (requires listings:write)',
+        tags: ['Merchant'],
+        security: authSecurity,
+        parameters: [idParam],
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  price: { type: 'number', minimum: 0.5, maximum: 500 },
+                  originalValue: { type: 'number', minimum: 0, maximum: 500 },
+                  quantity: { type: 'integer', minimum: 1, maximum: 100 },
+                  pickupBy: { type: 'string', minLength: 3, maxLength: 60 }
+                }
+              }
+            }
+          }
+        },
+        responses: { 201: { description: 'Reposted active listing' }, 400: errorResponse, 401: errorResponse, 403: errorResponse, 404: errorResponse }
+      }
+    },
     '/seller/listings': {
       get: {
         summary: 'List organization/store-scoped listings (requires listings:read)',

@@ -134,6 +134,54 @@
   cursor: pointer;
 }
 
+.seller-listing-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.seller-listing-main {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.listing-inline-edit {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.listing-inline-edit label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.listing-inline-edit-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.listing-inline-edit.hidden {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .listing-inline-edit {
+    grid-template-columns: 1fr;
+  }
+}
+
 .results-reset-btn {
   border: 0;
   background: transparent;

@@ -284,7 +284,7 @@ export function createSellerConsole({
         </div>
         <section class="seller-dashboard-section">
           <h3>Listings</h3>
-          <div class="seller-dashboard-list">${listings.length ? listings.map((listing) => `<article class="seller-dashboard-item"><div><h4>${escapeHTML(listing.title)}</h4><p>${escapeHTML(listing.storeName || listing.shop)} · ${escapeHTML(listing.category)} · ${listing.quantity} left · ${escapeHTML(listing.pickupBy)}</p></div><div class="seller-item-actions">${canWriteListings ? `<button type="button" data-listing-${listing.status === 'active' ? 'deactivate' : 'activate'}="${listing.id}">${listing.status === 'active' ? 'Mark sold out' : 'Reopen listing'}</button>` : ''}</div></article>`).join('') : '<div class="seller-empty">No listings yet. Add one to put surplus on the menu.</div>'}</div>
+          <div class="seller-dashboard-list">${listings.length ? listings.map((listing) => `<article class="seller-dashboard-item seller-listing-item" data-listing-card="${listing.id}"><div class="seller-listing-main"><div><h4>${escapeHTML(listing.title)}</h4><p>${escapeHTML(listing.storeName || listing.shop)} · ${escapeHTML(listing.category)} · ${money(listing.price)} · ${listing.quantity} left · ${escapeHTML(listing.pickupBy)}</p></div><div class="seller-item-actions">${canWriteListings ? `<button type="button" data-listing-edit="${listing.id}">Edit</button><button type="button" data-listing-repost="${listing.id}">Repost</button><button type="button" data-listing-${listing.status === 'active' ? 'deactivate' : 'activate'}="${listing.id}">${listing.status === 'active' ? 'Mark sold out' : 'Reopen'}</button>` : ''}</div></div>${canWriteListings ? `<form class="listing-inline-edit hidden" data-edit-form="${listing.id}"><label><span>Price</span><input class="form-control" name="price" type="number" min="0.5" max="500" step="0.5" value="${Number(listing.price || 0)}" required></label><label><span>Qty</span><input class="form-control" name="quantity" type="number" min="0" max="100" step="1" value="${Number(listing.quantity || 0)}" required></label><label><span>Pick up by</span><input class="form-control" name="pickupBy" value="${escapeHTML(listing.pickupBy || '')}" required></label><div class="listing-inline-edit-actions"><button type="submit" class="button button-dark">Save</button><button type="button" data-listing-edit-cancel="${listing.id}">Cancel</button></div></form>` : ''}</article>`).join('') : '<div class="seller-empty">No listings yet. Add one to put surplus on the menu.</div>'}</div>
         </section>
         <section class="seller-dashboard-section">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;"><h3 style="margin:0;">Pickup orders</h3><a href="/api/org/orders/export" class="seller-dashboard-link">Export CSV ↗</a></div>
@@ -435,6 +435,35 @@ export function createSellerConsole({
       return;
     }
 
+    const editToggleBtn = event.target.closest('[data-listing-edit]');
+    if (editToggleBtn) {
+      const form = drawerContent.querySelector(`[data-edit-form="${editToggleBtn.dataset.listingEdit}"]`);
+      if (form) form.classList.toggle('hidden');
+      return;
+    }
+
+    const editCancelBtn = event.target.closest('[data-listing-edit-cancel]');
+    if (editCancelBtn) {
+      const form = drawerContent.querySelector(`[data-edit-form="${editCancelBtn.dataset.listingEditCancel}"]`);
+      if (form) form.classList.add('hidden');
+      return;
+    }
+
+    const repostBtn = event.target.closest('[data-listing-repost]');
+    if (repostBtn) {
+      repostBtn.disabled = true;
+      try {
+        await api(`/api/listings/${repostBtn.dataset.listingRepost}/repost`, {}, 'POST');
+        await refreshListings();
+        await openSeller('overview');
+        notify('Reposted bundle as a new active listing.');
+      } catch (error) {
+        notify(error.message);
+        repostBtn.disabled = false;
+      }
+      return;
+    }
+
     const listingBtn = event.target.closest('[data-listing-deactivate], [data-listing-activate]');
     if (listingBtn) {
       const id = listingBtn.dataset.listingDeactivate || listingBtn.dataset.listingActivate;
@@ -492,6 +521,30 @@ export function createSellerConsole({
     const deleteWebhookBtn = event.target.closest('[data-delete-webhook]');
     if (deleteWebhookBtn) {
       try { await api(`/api/org/webhooks/${deleteWebhookBtn.dataset.deleteWebhook}`, undefined, 'DELETE'); await openSeller('audit'); } catch (error) { notify(error.message); }
+    }
+  });
+
+  // Single delegated submit listener for inline listing edits
+  drawerContent.addEventListener('submit', async (event) => {
+    const editForm = event.target.closest('[data-edit-form]');
+    if (!editForm) return;
+    event.preventDefault();
+    const id = editForm.dataset.editForm;
+    const raw = Object.fromEntries(new FormData(editForm).entries());
+    const saveBtn = editForm.querySelector('button[type="submit"]');
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      await api(`/api/listings/${id}`, {
+        price: Number(raw.price),
+        quantity: Number(raw.quantity),
+        pickupBy: String(raw.pickupBy || '').trim()
+      }, 'PATCH');
+      await refreshListings();
+      await openSeller('overview');
+      notify('Listing updated.');
+    } catch (error) {
+      notify(error.message);
+      if (saveBtn) saveBtn.disabled = false;
     }
   });
 

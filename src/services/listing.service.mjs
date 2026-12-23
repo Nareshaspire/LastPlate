@@ -184,6 +184,13 @@ const BASE_LISTING_SELECT = `
   LEFT JOIN stores s ON s.id = l.store_id
 `;
 
+const repostListingSchema = z.object({
+  price: z.coerce.number().min(0.5).max(500).optional(),
+  originalValue: z.coerce.number().min(0).max(500).optional(),
+  quantity: z.coerce.number().int().min(1).max(100).optional(),
+  pickupBy: z.string().trim().min(3).max(60).optional()
+});
+
 export function createListingService({ db, audit, webhooks }) {
   function listPublic({ category, dietary, q, organizationId, storeId, limit = 50, offset = 0 } = {}) {
     const conditions = ["l.status = 'active'", 'l.quantity > 0'];
@@ -348,6 +355,74 @@ export function createListingService({ db, audit, webhooks }) {
     return updated;
   }
 
+  function repost(auth, id, payload = {}) {
+    const sourceId = Number(id);
+    const existing = db.prepare('SELECT * FROM listings WHERE id = ?').get(sourceId);
+    if (!existing) throw new NotFoundError('Listing not found.');
+
+    const isSameOrg = existing.organization_id
+      ? Number(existing.organization_id) === Number(auth.activeOrg.id)
+      : Number(existing.seller_id) === Number(auth.user.id);
+
+    if (!isSameOrg) {
+      throw new ForbiddenError('You can only repost listings in your active organization.');
+    }
+    if (auth.activeOrg.storeId && existing.store_id && Number(existing.store_id) !== Number(auth.activeOrg.storeId)) {
+      throw new ForbiddenError('Your role is scoped to a different store location.');
+    }
+
+    const overrides = repostListingSchema.parse(payload || {});
+    const store = existing.store_id
+      ? db.prepare('SELECT default_pickup_by, address FROM stores WHERE id = ? AND organization_id = ?').get(existing.store_id, auth.activeOrg.id)
+      : null;
+
+    const tags = parseTags(existing.tags);
+    const dietary = parseDietaryTags(existing.dietary_tags);
+    const defaultQty = Number(existing.quantity) >= 1 ? Number(existing.quantity) : 4;
+    const now = new Date().toISOString();
+    const sellerId = auth.user.id || existing.seller_id;
+
+    const res = db.prepare(`
+      INSERT INTO listings (
+        seller_id, organization_id, store_id, title, description, category,
+        price, original_value, quantity, pickup_by, address, image, image_url,
+        tags, dietary_tags, ingredients, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+    `).run(
+      sellerId,
+      auth.activeOrg.id,
+      existing.store_id || null,
+      existing.title,
+      existing.description,
+      existing.category || 'Bakery',
+      Number(overrides.price ?? existing.price),
+      Number(overrides.originalValue ?? existing.original_value ?? 0),
+      Number(overrides.quantity ?? defaultQty),
+      overrides.pickupBy || store?.default_pickup_by || existing.pickup_by || 'Today, 7:00 pm',
+      existing.address || store?.address || '',
+      existing.image || '🥖',
+      existing.image_url || null,
+      JSON.stringify(tags),
+      JSON.stringify(dietary),
+      existing.ingredients || 'Ask the shop directly about ingredients and allergens.',
+      now,
+      now
+    );
+
+    const listing = getById(Number(res.lastInsertRowid));
+    audit.record({
+      organizationId: auth.activeOrg.id,
+      actorUserId: auth.user.id,
+      actorEmail: auth.user.email,
+      action: 'listing.reposted',
+      resourceType: 'listing',
+      resourceId: listing.id,
+      metadata: { sourceListingId: sourceId, title: listing.title, price: listing.price, quantity: listing.quantity }
+    });
+    webhooks.emit(auth.activeOrg.id, 'listing.created', { listing });
+    return listing;
+  }
+
   function remove(auth, id) {
     return update(auth, id, { status: 'inactive' });
   }
@@ -358,6 +433,7 @@ export function createListingService({ db, audit, webhooks }) {
     listForOrganization,
     create,
     update,
+    repost,
     remove
   };
 }

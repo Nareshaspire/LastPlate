@@ -33,8 +33,8 @@ A structured, conversational pitch script tailored for local bakery owners, cafe
 > 
 > Let's look at the simple math:
 > - Sell just **4 surplus bags an evening at $7 each** = **$28/day**.
-> - In a month, that is **$840 in recovered bottom-line profit**.
-> - Over a year, that’s over **$10,000 back into your business** from food that was destined for the dumpster. That covers your electricity bill or an employee's monthly payroll."
+> - In a month (30 days), that is **$840 in illustrative gross revenue** (before packaging and payment processing fees).
+> - Over a year, that’s roughly **$10,080 in gross revenue** from food that was destined for the dumpster."
 
 ---
 
@@ -46,7 +46,7 @@ A structured, conversational pitch script tailored for local bakery owners, cafe
 >
 > 1. **Take 30 seconds at 7:30 PM**: Open your seller tab, type *'3 mixed muffins and 2 sourdough baguettes'*.
 > 2. **Our built-in AI auto-generates the listing**: It sets the price, tags, and pickup window automatically. You hit *Publish*.
-> 3. **Shoppers pre-pay online**: They arrive at your counter during your designated 30-minute pickup window, show you a 4-digit code on their phone, you hand them the bag, and you're done. 
+> 3. **Shoppers pre-pay online**: They arrive at your counter during your designated pickup window, show you a QR pass or `LP-` pickup code on their phone (scan on Chrome/Android or type it on any device), you hand them the bag, and you're done. 
 > 
 > No delivery drivers. No tablets beeping all day. No 30% delivery cuts."
 
@@ -57,7 +57,7 @@ A structured, conversational pitch script tailored for local bakery owners, cafe
 > "Here is the biggest hidden benefit: **New foot traffic.**
 >
 > When customers walk through your front door to pick up their LastPlate bag:
-> - **42% of them buy something else on impulse**—a hot latte, a bottle of juice, or a specialty dessert from your display fridge.
+> - **Walk-ins create repeat-customer upside**—a hot latte, a bottle of juice, or a specialty dessert from your display fridge (we'll track actual add-on attach rate during the local pilot).
 > - They discover your shop for the first time. The student or young professional who rescues a $6 surprise box on a Tuesday night is the exact customer who comes back on Saturday morning to buy a full-priced brunch with their friends.
 > - And your brand is highlighted in the community as an eco-conscious, zero-waste business that cares about the neighborhood."
 

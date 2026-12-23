@@ -431,3 +431,83 @@ test('Signed guest cookie overrides spoofed X-Client-Id, rejects tampered cookie
     await new Promise((resolve) => mockServer.close(resolve));
   }
 });
+
+test('Feature 1: merchant inline edit (PATCH) and 1-tap repost preserve snapshots and enforce tenant isolation', async () => {
+  const ctx = await startTestApp();
+  try {
+    const { baseUrl } = ctx;
+
+    const signupA = await realFetch(`${baseUrl}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Repost Bakery A', email: 'reposta@example.com', password: 'Password123!' })
+    });
+    const cookieA = extractCookies(signupA);
+
+    const signupB = await realFetch(`${baseUrl}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Repost Bakery B', email: 'repostb@example.com', password: 'Password123!' })
+    });
+    const cookieB = extractCookies(signupB);
+
+    const orig = (await (await realFetch(`${baseUrl}/api/listings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: cookieA },
+      body: JSON.stringify({
+        title: 'Yesterday Sourdough Box',
+        description: 'Two country loaves and a baguette baked fresh.',
+        category: 'Bakery',
+        price: 8,
+        originalValue: 22,
+        quantity: 1,
+        pickupBy: 'Yesterday, 7:00 pm',
+        address: '42 Queen St W',
+        dietary: ['Vegan']
+      })
+    })).json()).listing;
+
+    // Cross-tenant repost must fail with 403
+    const crossRepost = await realFetch(`${baseUrl}/api/listings/${orig.id}/repost`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: cookieB },
+      body: JSON.stringify({ quantity: 3 })
+    });
+    assert.equal(crossRepost.status, 403);
+
+    // Inline edit updates price, qty, and pickupBy
+    const editRes = await realFetch(`${baseUrl}/api/listings/${orig.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: cookieA },
+      body: JSON.stringify({ price: 6.5, quantity: 0, pickupBy: 'Today, 6:30 pm' })
+    });
+    assert.equal(editRes.status, 200);
+    const edited = (await editRes.json()).listing;
+    assert.equal(edited.price, 6.5);
+    assert.equal(edited.quantity, 0);
+    assert.equal(edited.pickupBy, 'Today, 6:30 pm');
+
+    // Repost creates a NEW active listing cloning merchant-declared dietary tags & defaulting quantity >= 1
+    const repostRes = await realFetch(`${baseUrl}/api/listings/${orig.id}/repost`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: cookieA },
+      body: JSON.stringify({ price: 7, pickupBy: 'Today, 7:30 pm' })
+    });
+    assert.equal(repostRes.status, 201);
+    assert.ok(repostRes.headers.get('location')?.startsWith('/api/listings/'));
+    const reposted = (await repostRes.json()).listing;
+    assert.notEqual(reposted.id, orig.id);
+    assert.equal(reposted.status, 'active');
+    assert.equal(reposted.price, 7);
+    assert.equal(reposted.quantity, 4); // defaulted since original was sold out (0)
+    assert.equal(reposted.pickupBy, 'Today, 7:30 pm');
+    assert.deepEqual(reposted.dietary, ['Vegan']);
+
+    // Original remains untouched
+    const origAfter = (await (await realFetch(`${baseUrl}/api/listings/${orig.id}`)).json()).listing;
+    assert.equal(origAfter.quantity, 0);
+    assert.equal(origAfter.price, 6.5);
+  } finally {
+    await ctx.close();
+  }
+});

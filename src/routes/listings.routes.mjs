@@ -50,6 +50,16 @@ export function createListingRoutes({ listingService, authMiddleware }) {
     }
   });
 
+  router.post('/listings/:id/repost', authMiddleware.requirePermission('listings:write'), (req, res, next) => {
+    try {
+      const listing = listingService.repost(req.auth, req.params.id, req.body);
+      res.setHeader('Location', `/api/listings/${listing.id}`);
+      res.status(201).json({ listing });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.delete('/listings/:id', authMiddleware.requirePermission('listings:write'), (req, res, next) => {
     try {
       listingService.remove(req.auth, req.params.id);

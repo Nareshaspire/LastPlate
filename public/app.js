@@ -483,7 +483,7 @@ function renderListings() {
       <div class="card-body">
         <div class="card-shop-row">
           <span class="card-shop">${escapeHTML(listing.shop)}${distanceHint}</span>
-          ${listing.rating ? `<span class="card-rating">★ ${escapeHTML(listing.rating)}</span>` : ''}
+          ${listing.positivePercent !== null && listing.ratingCount >= 3 ? `<span class="card-rating" title="Verified post-pickup ratings">👍 ${listing.positivePercent}% (${listing.ratingCount})</span>` : ''}
         </div>
         <div class="card-title-row">
           <h3 class="card-title"><button type="button" class="card-title-btn" data-open-listing="${escapeHTML(listing.id)}">${escapeHTML(listing.title)}</button></h3>
@@ -574,7 +574,7 @@ function openListing(id) {
     </div>
     <div class="drawer-header-meta">
       <span class="drawer-shop-badge">🏪 <b>${escapeHTML(listing.shop)}</b></span>
-      ${listing.rating ? `<span class="drawer-rating-badge">★ ${escapeHTML(listing.rating)}${listing.reviews ? ` (${escapeHTML(listing.reviews)} reviews)` : ''}</span>` : ''}
+      ${listing.positivePercent !== null && listing.ratingCount >= 3 ? `<span class="drawer-rating-badge">👍 ${listing.positivePercent}% (${listing.ratingCount} verified)</span>` : ''}
     </div>
     <h2 class="drawer-title" id="drawer-title">${escapeHTML(listing.title)}</h2>
     <p class="drawer-desc">${escapeHTML(listing.description)}</p>
@@ -815,6 +815,16 @@ async function renderMyPickups() {
               <div class="ticket-meta-line"><span>Qty</span> <b>${ticket.quantity} bundle${ticket.quantity === 1 ? '' : 's'} (${money(ticket.price)})</b></div>
             </div>
           </div>
+          ${ticket.status === 'picked_up' ? `
+            <div class="ticket-rating-row">
+              ${ticket.rating === 1 || ticket.rating === -1
+                ? `<span class="ticket-rated-note">Thanks — you rated this pickup ${ticket.rating === 1 ? '👍' : '👎'}</span>`
+                : `<span>How was your pickup?</span>
+                   <div class="ticket-rating-btns">
+                     <button type="button" class="rate-pickup-btn" data-rate-order="${escapeHTML(ticket.id)}" data-rate-value="1" aria-label="Thumbs up pickup">👍</button>
+                     <button type="button" class="rate-pickup-btn" data-rate-order="${escapeHTML(ticket.id)}" data-rate-value="-1" aria-label="Thumbs down pickup">👎</button>
+                   </div>`}
+            </div>` : ''}
         </article>`).join('') : `
         <div class="empty-state" style="padding:40px 10px;">
           <div>🎟️</div>
@@ -971,6 +981,22 @@ document.querySelector('#open-about')?.addEventListener('click', (e) => {
   renderAboutUs();
 });
 document.querySelector('#close-drawer').addEventListener('click', closeDrawer);
+drawerContent.addEventListener('click', async (event) => {
+  const rateBtn = event.target.closest('[data-rate-order]');
+  if (!rateBtn) return;
+  const orderId = rateBtn.dataset.rateOrder;
+  const rating = Number(rateBtn.dataset.rateValue);
+  rateBtn.disabled = true;
+  try {
+    await api(`/api/orders/${orderId}/rating`, { rating }, 'POST');
+    notify(rating === 1 ? 'Thanks for the thumbs up!' : 'Thanks for your feedback.');
+    await Promise.all([syncBuyerPickups(), refreshListings()]);
+    await renderMyPickups();
+  } catch (error) {
+    notify(error.message);
+    rateBtn.disabled = false;
+  }
+});
 overlay.addEventListener('click', (event) => { if (event.target === overlay) closeDrawer(); });
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;

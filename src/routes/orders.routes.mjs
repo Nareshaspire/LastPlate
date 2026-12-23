@@ -43,6 +43,16 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
     }
   });
 
+  router.post('/orders/:id/rating', (req, res, next) => {
+    try {
+      const clientId = optionalClientId(req, { createIfMissing: false });
+      const rating = orderService.rateOrder(req.params.id, clientId, req.body);
+      res.status(201).json({ rating });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.post('/orders', idempotency, (req, res, next) => {
     try {
       const order = orderService.createDirectOrder(req.body, req.headers['idempotency-key'] || null, optionalClientId(req, { createIfMissing: true }));

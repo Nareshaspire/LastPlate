@@ -35,6 +35,7 @@ export async function syncBuyerPickups() {
         price: o.total || 0,
         status: o.status,
         demo: Boolean(o.demo),
+        rating: o.rating != null ? Number(o.rating) : null,
         createdAt: o.createdAt
       }));
       localStorage.setItem('lastplate_pickups', JSON.stringify(normalized));

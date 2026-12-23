@@ -13,6 +13,11 @@ export const updateOrderStatusSchema = z.object({
   status: z.enum(['ready', 'picked_up', 'cancelled'])
 });
 
+export const rateOrderSchema = z.object({
+  rating: z.union([z.literal(1), z.literal(-1)]),
+  comment: z.string().trim().max(240).optional()
+});
+
 const ORDER_TRANSITIONS = {
   created: ['capturing', 'cancelled', 'expired'],
   capturing: ['paid', 'created', 'manual_review', 'cancelled'],
@@ -67,6 +72,7 @@ function formatBuyerOrder(row) {
     pickupBy: row.pickup_by_snapshot || row.pickup_by || 'Today, 7:00 pm',
     address: row.address_snapshot || row.address || '',
     demo: !row.paypal_order_id,
+    rating: row.buyer_rating != null ? Number(row.buyer_rating) : null,
     createdAt: row.created_at,
     verifiedAt: row.verified_at || null
   };
@@ -753,12 +759,14 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     }
     const rows = db.prepare(`
       SELECT o.*, l.title AS listing_title, l.pickup_by, l.address,
-             COALESCE(org.name, u.name) AS shop_name, s.name AS store_name
+             COALESCE(org.name, u.name) AS shop_name, s.name AS store_name,
+             r.rating AS buyer_rating
       FROM orders o
       JOIN listings l ON l.id = o.listing_id
       JOIN users u ON u.id = o.seller_id
       LEFT JOIN organizations org ON org.id = o.organization_id
       LEFT JOIN stores s ON s.id = o.store_id
+      LEFT JOIN order_ratings r ON r.order_id = o.id
       WHERE o.buyer_client_id = ? AND o.status != 'created'
       ORDER BY o.created_at DESC
       LIMIT 30
@@ -864,12 +872,60 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     return { handled: true, orderId: finalOrder.id, status: finalOrder.status };
   }
 
+  function rateOrder(rawOrderId, rawClientId, payload) {
+    const orderId = Number(rawOrderId);
+    if (!Number.isInteger(orderId) || orderId < 1) {
+      throw new ValidationError('Valid order ID is required.');
+    }
+    const clientId = String(rawClientId || '').trim();
+    if (!isValidClientId(clientId)) {
+      throw new AuthenticationError('Valid buyer identity is required to rate a pickup.');
+    }
+    const data = rateOrderSchema.parse(payload || {});
+    const order = db.prepare('SELECT id, organization_id, listing_id, buyer_client_id, status FROM orders WHERE id = ?').get(orderId);
+    if (!order) throw new NotFoundError('Order not found.');
+    if (!order.buyer_client_id || order.buyer_client_id !== clientId) {
+      throw new ForbiddenError('You can only rate your own completed pickup orders.');
+    }
+    if (order.status !== 'picked_up') {
+      throw new ConflictError('Only completed (picked_up) orders can be rated.');
+    }
+
+    const existing = db.prepare('SELECT id FROM order_ratings WHERE order_id = ?').get(orderId);
+    if (existing) {
+      throw new ConflictError('This pickup order has already been rated.');
+    }
+
+    const now = new Date().toISOString();
+    try {
+      db.prepare(`
+        INSERT INTO order_ratings (order_id, organization_id, listing_id, buyer_client_id, rating, comment, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(orderId, order.organization_id, order.listing_id, clientId, data.rating, data.comment || null, now);
+    } catch (error) {
+      if (String(error?.code || '').includes('SQLITE_CONSTRAINT')) {
+        throw new ConflictError('This pickup order has already been rated.');
+      }
+      throw error;
+    }
+
+    audit.record({
+      organizationId: order.organization_id,
+      action: 'order.rated',
+      resourceType: 'order',
+      resourceId: orderId,
+      metadata: { rating: data.rating }
+    });
+    return { orderId, rating: data.rating, comment: data.comment || null, createdAt: now };
+  }
+
   return {
     createDirectOrder,
     initiateCheckout,
     captureCheckout,
     handlePayPalWebhook,
     getOrderById,
+    rateOrder,
     listForBuyerClient,
     listForOrganization,
     updateStatus,

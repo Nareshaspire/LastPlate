@@ -280,6 +280,28 @@ const MIGRATIONS = [
         WHERE organization_id IS NULL;
       `);
     }
+  },
+  {
+    version: 5,
+    name: 'verified_order_ratings',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS order_ratings (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER UNIQUE NOT NULL,
+          organization_id INTEGER NOT NULL,
+          listing_id INTEGER NOT NULL,
+          buyer_client_id TEXT NOT NULL,
+          rating INTEGER NOT NULL CHECK(rating IN (1, -1)),
+          comment TEXT,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY(order_id) REFERENCES orders(id) ON DELETE CASCADE,
+          FOREIGN KEY(organization_id) REFERENCES organizations(id) ON DELETE CASCADE,
+          FOREIGN KEY(listing_id) REFERENCES listings(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_order_ratings_org ON order_ratings(organization_id);
+      `);
+    }
   }
 ];
 

@@ -319,7 +319,7 @@ test('Populated SQLite v3 -> v4 migration preserves rows and backfills dietary_t
     db.prepare("INSERT INTO buyer_subscriptions (client_id, shop_name) VALUES ('lp_client_v3_001', 'legacy bakery')").run();
 
     runMigrations(db);
-    assert.equal(getMigrationVersion(db), 4);
+    assert.ok(getMigrationVersion(db) >= 4);
 
     const listing = db.prepare('SELECT title, dietary_tags FROM listings WHERE id = ?').get(listingId);
     assert.equal(listing.title, 'Morning Loaf');
@@ -573,6 +573,110 @@ test('Feature 2: seller orders status filter (manual_review / invalid 400) and s
     assert.ok(csv.includes("'=SUM(1,2)"));
     assert.ok(csv.includes('Normal Buyer'));
     assert.ok(csv.includes(order2.pickupCode));
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Feature 5: verified post-pickup ratings enforce ownership, picked_up state, single vote, and >=3 threshold', async () => {
+  const ctx = await startTestApp();
+  try {
+    const { baseUrl } = ctx;
+    const signup = await realFetch(`${baseUrl}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Rated Bakery', email: 'rated@example.com', password: 'Password123!' })
+    });
+    const cookie = extractCookies(signup);
+
+    const listing = (await (await realFetch(`${baseUrl}/api/listings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        title: 'Rated Sourdough Box',
+        description: 'Fresh sourdough box for verified rating test.',
+        category: 'Bakery',
+        price: 7,
+        originalValue: 18,
+        quantity: 6,
+        pickupBy: 'Today, 7:00 pm',
+        address: '5 Rating Rd'
+      })
+    })).json()).listing;
+
+    const createAndPickup = async (clientId, doPickup = true) => {
+      const o = (await (await realFetch(`${baseUrl}/api/orders`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'X-Client-Id': clientId },
+        body: JSON.stringify({ listingId: listing.id, quantity: 1 })
+      })).json()).order;
+      if (doPickup) {
+        const p = await realFetch(`${baseUrl}/api/seller/orders/verify`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', cookie },
+          body: JSON.stringify({ pickupCode: o.pickupCode })
+        });
+        assert.equal(p.status, 200);
+      }
+      return o;
+    };
+
+    // Unpicked order cannot be rated -> 409
+    const pendingOrder = await createAndPickup('lp_client_rater_000', false);
+    assert.equal((await realFetch(`${baseUrl}/api/orders/${pendingOrder.id}/rating`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Client-Id': 'lp_client_rater_000' },
+      body: JSON.stringify({ rating: 1 })
+    })).status, 409);
+
+    const o1 = await createAndPickup('lp_client_rater_001');
+    const o2 = await createAndPickup('lp_client_rater_002');
+    const o3 = await createAndPickup('lp_client_rater_003');
+
+    // Wrong buyer cannot rate -> 403
+    assert.equal((await realFetch(`${baseUrl}/api/orders/${o1.id}/rating`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Client-Id': 'lp_client_wrong_999' },
+      body: JSON.stringify({ rating: 1 })
+    })).status, 403);
+
+    // Rate o1 (+1) -> 201; duplicate vote -> 409; below threshold (<3) positivePercent stays null
+    assert.equal((await realFetch(`${baseUrl}/api/orders/${o1.id}/rating`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Client-Id': 'lp_client_rater_001' },
+      body: JSON.stringify({ rating: 1 })
+    })).status, 201);
+    assert.equal((await realFetch(`${baseUrl}/api/orders/${o1.id}/rating`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Client-Id': 'lp_client_rater_001' },
+      body: JSON.stringify({ rating: -1 })
+    })).status, 409);
+
+    let afterOne = (await (await realFetch(`${baseUrl}/api/listings/${listing.id}`)).json()).listing;
+    assert.equal(afterOne.ratingCount, 1);
+    assert.equal(afterOne.positivePercent, null);
+
+    // Add o2 (+1) and o3 (-1) -> threshold reached (3 ratings, 67% positive)
+    assert.equal((await realFetch(`${baseUrl}/api/orders/${o2.id}/rating`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Client-Id': 'lp_client_rater_002' },
+      body: JSON.stringify({ rating: 1 })
+    })).status, 201);
+    assert.equal((await realFetch(`${baseUrl}/api/orders/${o3.id}/rating`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Client-Id': 'lp_client_rater_003' },
+      body: JSON.stringify({ rating: -1 })
+    })).status, 201);
+
+    const afterThree = (await (await realFetch(`${baseUrl}/api/listings/${listing.id}`)).json()).listing;
+    assert.equal(afterThree.ratingCount, 3);
+    assert.equal(afterThree.positivePercent, 67);
+
+    // Buyer /api/orders/mine includes their submitted rating
+    const mine = (await (await realFetch(`${baseUrl}/api/orders/mine`, {
+      headers: { 'X-Client-Id': 'lp_client_rater_003' }
+    })).json()).orders;
+    assert.equal(mine[0].rating, -1);
   } finally {
     await ctx.close();
   }

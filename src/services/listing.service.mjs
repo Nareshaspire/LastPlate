@@ -135,6 +135,10 @@ export function serializeListing(row) {
   // Only expose merchant-declared dietary tags; never infer Halal/Vegetarian/Vegan from keywords.
   const dietary = parseDietaryTags(row.dietary_tags ?? row.dietary);
 
+  const ratingCount = Number(row.org_rating_count || 0);
+  const positiveCount = Number(row.org_positive_count || 0);
+  const positivePercent = ratingCount >= 3 ? Math.round((positiveCount / ratingCount) * 100) : null;
+
   return {
     id: row.id,
     title: row.title,
@@ -159,6 +163,8 @@ export function serializeListing(row) {
     imageUrl: getListingPhoto(row),
     rating: null,
     reviews: null,
+    ratingCount,
+    positivePercent,
     estimatedCo2Kg: CO2_KG_PER_MEAL,
     co2Saved: `${CO2_KG_PER_MEAL} kg`,
     tags: parseTags(row.tags),
@@ -177,11 +183,20 @@ const BASE_LISTING_SELECT = `
          s.name AS store_name,
          s.address AS store_address,
          s.lat AS store_lat,
-         s.lng AS store_lng
+         s.lng AS store_lng,
+         COALESCE(rt.rating_count, 0) AS org_rating_count,
+         COALESCE(rt.positive_count, 0) AS org_positive_count
   FROM listings l
   JOIN users u ON u.id = l.seller_id
   LEFT JOIN organizations o ON o.id = l.organization_id
   LEFT JOIN stores s ON s.id = l.store_id
+  LEFT JOIN (
+    SELECT organization_id,
+           COUNT(*) AS rating_count,
+           SUM(CASE WHEN rating = 1 THEN 1 ELSE 0 END) AS positive_count
+    FROM order_ratings
+    GROUP BY organization_id
+  ) rt ON rt.organization_id = l.organization_id
 `;
 
 const repostListingSchema = z.object({

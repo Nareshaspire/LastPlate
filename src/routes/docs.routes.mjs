@@ -317,6 +317,31 @@ const openApiSpec = {
         responses: { 200: { description: 'Merchant listings' }, 401: errorResponse, 403: errorResponse }
       }
     },
+    '/orders/{id}/rating': {
+      post: {
+        summary: 'Submit a single verified thumbs-up (1) or thumbs-down (-1) rating for a completed picked_up order',
+        tags: ['Checkout'],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['rating'],
+                properties: {
+                  rating: { type: 'integer', enum: [1, -1] },
+                  comment: { type: 'string', maxLength: 240 }
+                }
+              }
+            }
+          }
+        },
+        responses: { 201: { description: 'Rating recorded' }, 400: errorResponse, 401: errorResponse, 403: errorResponse, 404: errorResponse, 409: errorResponse }
+      }
+    },
     '/orders/mine': {
       get: {
         summary: 'List server-persisted pickup orders for the caller X-Client-Id',

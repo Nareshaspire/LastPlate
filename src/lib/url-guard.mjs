@@ -1,4 +1,6 @@
 import { lookup } from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import { isIP } from 'node:net';
 import { ValidationError } from './errors.mjs';
 
@@ -136,15 +138,15 @@ export function assertSafeWebhookUrl(rawUrl, { isProduction = false } = {}) {
   return parsed;
 }
 
-export async function assertResolvableSafeWebhookUrl(rawUrl, { isProduction = false } = {}) {
+export async function resolveSafeWebhookTarget(rawUrl, { isProduction = false, lookupImpl = lookup } = {}) {
   const parsed = assertSafeWebhookUrl(rawUrl, { isProduction });
   const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
 
   if (isIP(hostname)) {
-    return parsed;
+    return { url: parsed, pinnedIp: hostname, family: isIP(hostname) };
   }
 
-  const records = await lookup(hostname, { all: true, verbatim: true });
+  const records = await lookupImpl(hostname, { all: true, verbatim: true });
   if (!records.length) {
     throw new ValidationError('Webhook URL hostname could not be resolved.');
   }
@@ -153,5 +155,61 @@ export async function assertResolvableSafeWebhookUrl(rawUrl, { isProduction = fa
       throw new ValidationError('Webhook URL resolves to a blocked loopback, private, or link-local IP address.');
     }
   }
-  return parsed;
+  const primary = records[0];
+  return { url: parsed, pinnedIp: primary.address, family: isIP(primary.address) || primary.family || 4 };
+}
+
+export async function assertResolvableSafeWebhookUrl(rawUrl, options = {}) {
+  const { url } = await resolveSafeWebhookTarget(rawUrl, options);
+  return url;
+}
+
+export function pinnedWebhookPost({ url, pinnedIp, family, headers = {}, body = '', signal = null }) {
+  return new Promise((resolve, reject) => {
+    const mod = url.protocol === 'https:' ? https : http;
+    const req = mod.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname.replace(/^\[|\]$/g, ''),
+        port: url.port || (url.protocol === 'https:' ? 443 : 80),
+        path: `${url.pathname}${url.search}`,
+        method: 'POST',
+        headers: {
+          ...headers,
+          'content-length': Buffer.byteLength(body, 'utf8')
+        },
+        servername: url.protocol === 'https:' ? url.hostname.replace(/^\[|\]$/g, '') : undefined,
+        lookup: (_host, opts, cb) => {
+          if (opts?.all) return cb(null, [{ address: pinnedIp, family }]);
+          return cb(null, pinnedIp, family);
+        },
+        signal: signal || undefined
+      },
+      (res) => {
+        const statusCode = res.statusCode || 0;
+        if (statusCode >= 300 && statusCode < 400) {
+          res.resume();
+          reject(new Error('Webhook redirect rejected.'));
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total <= 16_384) chunks.push(chunk);
+        });
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve({
+            status: statusCode,
+            ok: statusCode >= 200 && statusCode < 300,
+            text: async () => text
+          });
+        });
+      }
+    );
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
 }

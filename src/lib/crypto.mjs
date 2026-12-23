@@ -52,6 +52,27 @@ export function verifyCheckoutToken(secrets, token) {
   return matched ? Number(rawId) : null;
 }
 
+export function signGuestToken(secret, guestId) {
+  const payload = String(guestId || '').trim();
+  const sig = createHmac('sha256', secret).update(`guest:${payload}`).digest('hex');
+  return `${payload}.${sig}`;
+}
+
+export function verifyGuestToken(secrets, token) {
+  if (typeof token !== 'string') return null;
+  const lastDot = token.lastIndexOf('.');
+  if (lastDot <= 0) return null;
+  const guestId = token.slice(0, lastDot);
+  const sig = token.slice(lastDot + 1);
+  if (!/^[a-zA-Z0-9_-]{12,128}$/.test(guestId) || !/^[a-f0-9]{64}$/i.test(sig)) return null;
+  const list = Array.isArray(secrets) ? secrets : [secrets];
+  const matched = list.some((secret) => {
+    const expected = createHmac('sha256', secret).update(`guest:${guestId}`).digest('hex');
+    return safeCompareHex(sig.toLowerCase(), expected);
+  });
+  return matched ? guestId : null;
+}
+
 function deriveEncryptionKey(keyMaterial) {
   return createHash('sha256').update(String(keyMaterial)).digest();
 }

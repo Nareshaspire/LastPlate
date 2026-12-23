@@ -175,13 +175,19 @@ export function parsePickupMinutes(pickupBy) {
   return Math.round((target - now) / 60000);
 }
 
-export function getCountdownBadge(pickupBy) {
-  const safePickup = escapeHTML(pickupBy || '');
-  const diff = parsePickupMinutes(pickupBy);
-  if (diff === null) return `<span class="countdown-badge" data-pickup-by="${safePickup}">⏱ ${safePickup}</span>`;
-  if (diff <= 0) return `<span class="countdown-badge closing-soon" data-pickup-by="${safePickup}">⚡ Ending now</span>`;
-  if (diff < 60) return `<span class="countdown-badge closing-soon" data-pickup-by="${safePickup}">⚡ ${diff}m left</span>`;
+export function formatCountdown(pickupBy) {
+  const raw = String(pickupBy || '');
+  const diff = parsePickupMinutes(raw);
+  if (diff === null) return { text: `⏱ ${raw}`, closingSoon: false };
+  if (diff <= 0) return { text: '⚡ Ending now', closingSoon: true };
+  if (diff < 60) return { text: `⚡ ${diff}m left`, closingSoon: true };
   const hours = Math.floor(diff / 60);
   const mins = diff % 60;
-  return `<span class="countdown-badge" data-pickup-by="${safePickup}">⏱ ${hours}h ${mins > 0 ? `${mins}m` : ''} left</span>`;
+  return { text: `⏱ ${hours}h ${mins > 0 ? `${mins}m` : ''} left`, closingSoon: false };
+}
+
+export function getCountdownBadge(pickupBy) {
+  const safePickup = escapeHTML(pickupBy || '');
+  const { text, closingSoon } = formatCountdown(pickupBy);
+  return `<span class="countdown-badge${closingSoon ? ' closing-soon' : ''}" data-pickup-by="${safePickup}">${escapeHTML(text)}</span>`;
 }

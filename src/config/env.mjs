@@ -75,6 +75,7 @@ export function loadConfig(overrides = {}) {
     co2KgPerMeal: 2.45,
     sessionSecrets: effectiveSessionSecrets,
     sessionCookieName: parsed.NODE_ENV === 'production' ? '__Host-lp.sid' : 'connect.sid',
+    guestCookieName: parsed.NODE_ENV === 'production' ? '__Host-lp.guest' : 'lp.guest',
     webhookEncryptionKeys,
     usingDefaultSessionSecret: parsed.SESSION_SECRET === 'lastplate-dev-session-secret-change-me',
     openaiApiKey: parsed.OPENAI_API_KEY,

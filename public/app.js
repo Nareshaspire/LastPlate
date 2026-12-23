@@ -1,6 +1,7 @@
 import {
   api,
   escapeHTML,
+  formatCountdown,
   formatDistanceText,
   formatMoney,
   getCountdownBadge,
@@ -1089,10 +1090,18 @@ document.querySelector('#offline-retry-btn')?.addEventListener('click', async (e
   }
 });
 
+// Activate preloaded Google Fonts asynchronously without inline onload handlers (preserves strict CSP).
+const gfontsLink = document.querySelector('#gfonts-link');
+if (gfontsLink && gfontsLink.rel === 'preload') {
+  gfontsLink.rel = 'stylesheet';
+}
+
 setInterval(() => {
   if (state.view !== 'grid') return;
   document.querySelectorAll('.countdown-badge[data-pickup-by]').forEach((badge) => {
-    badge.outerHTML = getCountdownBadge(badge.dataset.pickupBy);
+    const next = formatCountdown(badge.dataset.pickupBy);
+    badge.classList.toggle('closing-soon', next.closingSoon);
+    if (badge.textContent !== next.text) badge.textContent = next.text;
   });
 }, 30000);
 

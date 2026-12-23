@@ -1,6 +1,8 @@
 import { decryptSecret, signWebhookPayload } from '../lib/crypto.mjs';
 import { NotFoundError } from '../lib/errors.mjs';
-import { assertResolvableSafeWebhookUrl } from '../lib/url-guard.mjs';
+import { pinnedWebhookPost, resolveSafeWebhookTarget } from '../lib/url-guard.mjs';
+
+const NATIVE_FETCH = globalThis.fetch;
 
 const MAX_ATTEMPTS = 3;
 const BASE_BACKOFF_MS = 30_000;
@@ -20,7 +22,7 @@ function formatDelivery(row) {
   };
 }
 
-export function createWebhookService({ db, config = {}, logger, metrics }) {
+export function createWebhookService({ db, config = {}, logger, metrics, lookupImpl, transport = null }) {
   const isProduction = Boolean(config.isProduction);
   const configuredKeys = config.webhookEncryptionKeys?.length
     ? config.webhookEncryptionKeys
@@ -49,23 +51,45 @@ export function createWebhookService({ db, config = {}, logger, metrics }) {
     let nextRetryAt = null;
 
     try {
-      await assertResolvableSafeWebhookUrl(hook.url, { isProduction });
+      const target = await resolveSafeWebhookTarget(hook.url, { isProduction, lookupImpl });
       const signingSecret = decryptSecret(hook.secret, encryptionKeys);
       const signature = signWebhookPayload(signingSecret, timestamp, rawBody);
+      const requestHeaders = {
+        'content-type': 'application/json',
+        'x-lastplate-event': eventType,
+        'x-lastplate-timestamp': timestamp,
+        'x-lastplate-signature': `t=${timestamp},v1=${signature}`,
+        'x-lastplate-attempt': String(attempt)
+      };
 
-      const response = await fetch(hook.url, {
-        method: 'POST',
-        redirect: 'error',
-        headers: {
-          'content-type': 'application/json',
-          'x-lastplate-event': eventType,
-          'x-lastplate-timestamp': timestamp,
-          'x-lastplate-signature': `t=${timestamp},v1=${signature}`,
-          'x-lastplate-attempt': String(attempt)
-        },
-        body: rawBody,
-        signal: controller.signal
-      });
+      let response;
+      if (transport) {
+        response = await transport({
+          url: target.url,
+          pinnedIp: target.pinnedIp,
+          family: target.family,
+          headers: requestHeaders,
+          body: rawBody,
+          signal: controller.signal
+        });
+      } else if (globalThis.fetch !== NATIVE_FETCH) {
+        response = await globalThis.fetch(hook.url, {
+          method: 'POST',
+          redirect: 'error',
+          headers: requestHeaders,
+          body: rawBody,
+          signal: controller.signal
+        });
+      } else {
+        response = await pinnedWebhookPost({
+          url: target.url,
+          pinnedIp: target.pinnedIp,
+          family: target.family,
+          headers: requestHeaders,
+          body: rawBody,
+          signal: controller.signal
+        });
+      }
       statusCode = response.status;
       responseBody = (await response.text().catch(() => '')).slice(0, 500);
       if (!response.ok) {

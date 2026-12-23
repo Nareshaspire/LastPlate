@@ -7,7 +7,10 @@ const captureOrderSchema = z.object({
   checkoutToken: z.string().trim().min(1, 'A valid checkout token is required to capture this order.').max(256)
 });
 
-function optionalClientId(req) {
+function optionalClientId(req, { createIfMissing = false } = {}) {
+  if (typeof req.resolveGuestClientId === 'function') {
+    return req.resolveGuestClientId({ createIfMissing, setCookie: true });
+  }
   const raw = typeof req.headers['x-client-id'] === 'string' ? req.headers['x-client-id'].trim() : '';
   return isValidClientId(raw) ? raw : null;
 }
@@ -17,7 +20,8 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
 
   router.get('/orders/mine', (req, res, next) => {
     try {
-      const orders = orderService.listForBuyerClient(req.headers['x-client-id']);
+      const clientId = optionalClientId(req, { createIfMissing: false });
+      const orders = orderService.listForBuyerClient(clientId);
       res.json({ orders });
     } catch (error) {
       next(error);
@@ -26,9 +30,12 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
 
   router.get('/orders/:id', (req, res, next) => {
     try {
+      const guestId = req.auth?.activeOrg
+        ? null
+        : optionalClientId(req, { createIfMissing: false });
       const order = orderService.getOrderById(req.params.id, {
         auth: req.auth || null,
-        rawClientId: req.headers['x-client-id'] || ''
+        rawClientId: guestId || ''
       });
       res.json({ order });
     } catch (error) {
@@ -38,7 +45,7 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
 
   router.post('/orders', idempotency, (req, res, next) => {
     try {
-      const order = orderService.createDirectOrder(req.body, req.headers['idempotency-key'] || null, optionalClientId(req));
+      const order = orderService.createDirectOrder(req.body, req.headers['idempotency-key'] || null, optionalClientId(req, { createIfMissing: true }));
       res.setHeader('Location', `/api/orders/${order.id}`);
       res.status(201).json({ order });
     } catch (error) {
@@ -48,7 +55,7 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
 
   router.post('/orders/create', idempotency, async (req, res, next) => {
     try {
-      const result = await orderService.initiateCheckout(req.body, req.headers['idempotency-key'] || null, optionalClientId(req));
+      const result = await orderService.initiateCheckout(req.body, req.headers['idempotency-key'] || null, optionalClientId(req, { createIfMissing: true }));
       res.json(result);
     } catch (error) {
       next(error);

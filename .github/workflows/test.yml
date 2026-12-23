@@ -25,8 +25,15 @@ jobs:
     - name: Audit production dependencies
       run: npm audit --omit=dev
 
-    - name: Run automated test suite with coverage
-      run: node --test --experimental-test-coverage test/*.test.mjs
+    - name: Check JavaScript syntax (backend & frontend ES modules)
+      run: |
+        node --check server.mjs
+        for f in src/*.mjs src/*/*.mjs scripts/*.mjs public/*.js public/js/*.js; do
+          node --check "$f"
+        done
+
+    - name: Run automated test suite with coverage thresholds
+      run: node --test --experimental-test-coverage --test-coverage-lines=85 --test-coverage-functions=80 test/*.test.mjs
 
     - name: Verify production Docker image builds
       run: docker build -t lastplate:ci .

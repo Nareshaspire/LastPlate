@@ -331,3 +331,103 @@ test('Populated SQLite v3 -> v4 migration preserves rows and backfills dietary_t
     db.close();
   }
 });
+
+test('Signed guest cookie overrides spoofed X-Client-Id, rejects tampered cookie (401), and pins webhook socket IP', async () => {
+  const http = await import('node:http');
+  const { resolveSafeWebhookTarget, pinnedWebhookPost } = await import('../src/lib/url-guard.mjs');
+
+  // 1. Signed guest cookie lifecycle
+  const ctx = await startTestApp();
+  try {
+    const { baseUrl } = ctx;
+    const listings = await (await realFetch(`${baseUrl}/api/listings`)).json();
+    const target = listings.find((l) => l.quantity >= 1);
+
+    const createRes = await realFetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ listingId: target.id, quantity: 1 })
+    });
+    assert.equal(createRes.status, 201);
+    const setCookies = createRes.headers.getSetCookie?.() || [];
+    const guestSetCookie = setCookies.find((c) => c.startsWith('lp.guest='));
+    assert.ok(guestSetCookie, 'Expected HttpOnly lp.guest cookie to be issued');
+    assert.match(guestSetCookie, /HttpOnly/i);
+    assert.match(guestSetCookie, /SameSite=Lax/i);
+    const guestCookiePair = guestSetCookie.split(';')[0];
+
+    // Valid signed cookie takes priority over spoofed X-Client-Id header
+    const mineRes = await realFetch(`${baseUrl}/api/orders/mine`, {
+      headers: { cookie: guestCookiePair, 'X-Client-Id': 'lp_client_spoofed_999' }
+    });
+    assert.equal(mineRes.status, 200);
+    const { orders } = await mineRes.json();
+    assert.equal(orders.length, 1);
+
+    // Tampered guest cookie is rejected with 401 on guest endpoints (does NOT fall back to header)
+    const tamperedCookie = `${guestCookiePair.slice(0, -1)}${guestCookiePair.endsWith('a') ? 'b' : 'a'}`;
+    assert.equal((await realFetch(`${baseUrl}/api/orders/mine`, {
+      headers: { cookie: tamperedCookie, 'X-Client-Id': 'lp_client_spoofed_999' }
+    })).status, 401);
+    assert.equal((await realFetch(`${baseUrl}/api/alerts`, {
+      headers: { cookie: tamperedCookie, 'X-Client-Id': 'lp_client_spoofed_999' }
+    })).status, 401);
+  } finally {
+    await ctx.close();
+  }
+
+  // 2. DNS-rebinding defense: resolveSafeWebhookTarget returns pinned IP and pinnedWebhookPost connects to it & rejects redirects
+  const resolved = await resolveSafeWebhookTarget('https://hooks.example.com/events', {
+    isProduction: true,
+    lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }]
+  });
+  assert.equal(resolved.pinnedIp, '93.184.216.34');
+  assert.equal(resolved.family, 4);
+
+  await assert.rejects(
+    () => resolveSafeWebhookTarget('https://rebind.example.com/hook', {
+      isProduction: true,
+      lookupImpl: async () => [{ address: '127.0.0.1', family: 4 }]
+    }),
+    /blocked/i
+  );
+
+  // Local socket test proving pinnedWebhookPost connects using pinnedIp (even with bogus hostname) & rejects 302 redirect
+  let mode = 'ok';
+  const mockServer = http.createServer((req, res) => {
+    if (mode === 'redirect') {
+      res.writeHead(302, { Location: 'http://127.0.0.1:9999/internal' });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ received: req.headers['x-test-pin'] }));
+  });
+  await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = mockServer.address();
+    const okRes = await pinnedWebhookPost({
+      url: new URL(`http://nonexistent.invalid:${port}/hook`),
+      pinnedIp: '127.0.0.1',
+      family: 4,
+      headers: { 'content-type': 'application/json', 'x-test-pin': 'yes' },
+      body: '{"ok":true}'
+    });
+    assert.equal(okRes.status, 200);
+    assert.equal(JSON.parse(await okRes.text()).received, 'yes');
+
+    mode = 'redirect';
+    await assert.rejects(
+      () => pinnedWebhookPost({
+        url: new URL(`http://nonexistent.invalid:${port}/hook`),
+        pinnedIp: '127.0.0.1',
+        family: 4,
+        headers: { 'content-type': 'application/json' },
+        body: '{}'
+      }),
+      /redirect rejected/i
+    );
+  } finally {
+    await new Promise((resolve) => mockServer.close(resolve));
+  }
+});

@@ -12,6 +12,7 @@ import { createLogger } from './lib/logger.mjs';
 import { createMetrics } from './lib/metrics.mjs';
 import { createAuthMiddleware } from './middleware/auth.mjs';
 import { createCompressionMiddleware } from './middleware/compression.mjs';
+import { createGuestIdentityMiddleware } from './middleware/guest-identity.mjs';
 import { createIdempotencyMiddleware } from './middleware/idempotency.mjs';
 import { createRequestContextMiddleware } from './middleware/request-context.mjs';
 import {
@@ -103,6 +104,7 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
     }
   }));
   app.use(authMiddleware.resolveAuth);
+  app.use(createGuestIdentityMiddleware(config));
   app.use('/api', apiLimiter);
   app.use('/api', createOriginGuardMiddleware());
 

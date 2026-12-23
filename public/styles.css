@@ -1187,9 +1187,11 @@ main {
   font-size: 11.5px;
 }
 
-.urgency-stock {
-  color: #be3e1c !important;
-  font-weight: 700 !important;
+.urgency-stock,
+.card-meta .stock.urgency-stock,
+.detail-line b.urgency-stock {
+  color: #be3e1c;
+  font-weight: 700;
   background: #fdf0ea;
   padding: 4px 9px;
   border-radius: var(--radius-xs);

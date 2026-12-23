@@ -497,11 +497,13 @@ function renderListings() {
       </div>
     </article>`;
   }).join('');
-
-  grid.querySelectorAll('.card-photo').forEach((img) => {
-    img.addEventListener('error', () => { img.style.display = 'none'; });
-  });
 }
+
+grid.addEventListener('error', (event) => {
+  if (event.target instanceof HTMLImageElement && event.target.classList.contains('card-photo')) {
+    event.target.classList.add('hidden');
+  }
+}, true);
 
 grid.addEventListener('click', (event) => {
   const shareBtn = event.target.closest('[data-share-id]');
@@ -522,6 +524,7 @@ grid.addEventListener('click', (event) => {
 
 grid.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' && event.key !== ' ') return;
+  if (event.target.closest('button, a, input, select, textarea')) return;
   const card = event.target.closest('.listing-card');
   if (card) {
     event.preventDefault();
@@ -529,11 +532,14 @@ grid.addEventListener('keydown', (event) => {
   }
 });
 
+let lastDrawerTrigger = null;
+
 function openDrawer() {
+  lastDrawerTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   overlay.classList.add('open');
   overlay.setAttribute('aria-hidden', 'false');
   document.body.style.overflow = 'hidden';
-  document.querySelector('#close-drawer').focus();
+  document.querySelector('#close-drawer')?.focus();
 }
 
 function closeDrawer() {
@@ -541,6 +547,8 @@ function closeDrawer() {
   overlay.setAttribute('aria-hidden', 'true');
   document.body.style.overflow = '';
   state.selected = null;
+  lastDrawerTrigger?.focus?.();
+  lastDrawerTrigger = null;
 }
 
 function openListing(id) {
@@ -963,14 +971,26 @@ document.querySelector('#open-about')?.addEventListener('click', (e) => {
 });
 document.querySelector('#close-drawer').addEventListener('click', closeDrawer);
 overlay.addEventListener('click', (event) => { if (event.target === overlay) closeDrawer(); });
-document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && overlay.classList.contains('open')) closeDrawer(); });
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  const cameraModal = document.querySelector('#camera-modal');
+  if (cameraModal && !cameraModal.classList.contains('hidden')) {
+    stopCameraScanner();
+    return;
+  }
+  const locationMenu = document.querySelector('#location-menu');
+  if (locationMenu && !locationMenu.classList.contains('hidden')) {
+    toggleLocationMenu(false);
+    return;
+  }
+  if (overlay.classList.contains('open')) closeDrawer();
+});
 
 document.addEventListener('click', (event) => {
   const locationPicker = document.querySelector('#location-picker');
   if (locationPicker && !locationPicker.contains(event.target)) toggleLocationMenu(false);
 });
-document.querySelector('#location-pill-button')?.addEventListener('click', (event) => {
-  event.stopPropagation();
+document.querySelector('#location-pill-button')?.addEventListener('click', () => {
   const menu = document.querySelector('#location-menu');
   if (!menu) return;
   menu.classList.toggle('hidden');
@@ -991,8 +1011,18 @@ window.addEventListener('hashchange', () => {
 const gridBtn = document.querySelector('#view-grid-btn');
 const mapBtn = document.querySelector('#view-map-btn');
 if (gridBtn && mapBtn) {
-  gridBtn.addEventListener('click', () => { state.view = 'grid'; gridBtn.classList.add('active'); mapBtn.classList.remove('active'); renderListings(); });
-  mapBtn.addEventListener('click', () => { state.view = 'map'; mapBtn.classList.add('active'); gridBtn.classList.remove('active'); renderListings(); });
+  gridBtn.addEventListener('click', () => {
+    state.view = 'grid';
+    gridBtn.classList.add('active'); gridBtn.setAttribute('aria-pressed', 'true');
+    mapBtn.classList.remove('active'); mapBtn.setAttribute('aria-pressed', 'false');
+    renderListings();
+  });
+  mapBtn.addEventListener('click', () => {
+    state.view = 'map';
+    mapBtn.classList.add('active'); mapBtn.setAttribute('aria-pressed', 'true');
+    gridBtn.classList.remove('active'); gridBtn.setAttribute('aria-pressed', 'false');
+    renderListings();
+  });
 }
 
 document.querySelectorAll('.dietary-pill').forEach((pill) => {

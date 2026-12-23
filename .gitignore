@@ -7,3 +7,5 @@ npm-debug.log*
 lastplate.db
 lastplate.db-shm
 lastplate.db-wal
+backups/
+coverage/

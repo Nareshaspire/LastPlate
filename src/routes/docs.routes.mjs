@@ -301,6 +301,17 @@ const openApiSpec = {
         responses: { 200: { description: 'Buyer order history' }, 400: errorResponse }
       }
     },
+    '/orders/{id}': {
+      get: {
+        summary: 'Fetch a single order (authorized for owning guest X-Client-Id or tenant org orders:read)',
+        tags: ['Checkout'],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
+          { name: 'X-Client-Id', in: 'header', required: false, schema: { type: 'string', minLength: 12, maxLength: 128 } }
+        ],
+        responses: { 200: { description: 'Order detail' }, 401: errorResponse, 403: errorResponse, 404: errorResponse }
+      }
+    },
     '/orders': {
       post: {
         summary: 'Create a direct reservation order (supports Idempotency-Key)',
@@ -391,6 +402,13 @@ const openApiSpec = {
           }
         },
         responses: { 200: { description: 'Order captured' }, 400: errorResponse, 403: errorResponse, 409: errorResponse, 502: errorResponse }
+      }
+    },
+    '/payments/webhook': {
+      post: {
+        summary: 'Reconcile PayPal PAYMENT.CAPTURE.COMPLETED events (verifies PayPal webhook signature)',
+        tags: ['Checkout'],
+        responses: { 200: { description: 'Webhook processed or ignored' }, 401: errorResponse, 409: errorResponse, 503: errorResponse }
       }
     },
     '/seller/orders': {

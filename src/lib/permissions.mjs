@@ -34,5 +34,5 @@ export const ROLE_PERMISSIONS = {
 };
 
 export function getPermissionsForRole(role) {
-  return ROLE_PERMISSIONS[role] || [];
+  return Object.hasOwn(ROLE_PERMISSIONS, role) ? ROLE_PERMISSIONS[role] : [];
 }

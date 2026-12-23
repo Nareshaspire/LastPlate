@@ -39,10 +39,18 @@ const state = {
   config: null,
   selected: null,
   quantity: 1,
-  paypalLoaded: false,
+  pendingCheckout: null,
   recommendations: [],
-  userLocation: null
+  userLocation: null,
+  isOffline: !navigator.onLine,
+  listingsFromCache: false
 };
+
+let paypalSdkPromise = null;
+let listingsReqId = 0;
+let aiReqId = 0;
+let aiAbortController = null;
+const followQueues = new Map();
 
 const grid = document.querySelector('#listing-grid');
 const overlay = document.querySelector('#overlay');
@@ -90,9 +98,17 @@ async function shareListing(id) {
   }
 }
 
+const toFiniteCoord = (value) => {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+};
+
 function getDistanceForListing(listing) {
-  if (!state.userLocation || !Number.isFinite(Number(listing?.lat)) || !Number.isFinite(Number(listing?.lng))) return null;
-  return haversineKm(state.userLocation.lat, state.userLocation.lng, Number(listing.lat), Number(listing.lng));
+  const lat = toFiniteCoord(listing?.lat);
+  const lng = toFiniteCoord(listing?.lng);
+  if (!state.userLocation || lat === null || lng === null) return null;
+  return haversineKm(state.userLocation.lat, state.userLocation.lng, lat, lng);
 }
 
 function applyDistanceMetadata(items) {
@@ -139,8 +155,10 @@ function loadUserLocation() {
     const saved = localStorage.getItem('lastplate_user_location');
     if (!saved) return;
     const parsed = JSON.parse(saved);
-    if (parsed && Number.isFinite(Number(parsed.lat)) && Number.isFinite(Number(parsed.lng))) {
-      state.userLocation = { ...parsed, source: parsed.source || 'saved' };
+    const lat = toFiniteCoord(parsed?.lat);
+    const lng = toFiniteCoord(parsed?.lng);
+    if (lat !== null && lng !== null) {
+      state.userLocation = { ...parsed, lat, lng, source: parsed.source || 'saved' };
     }
   } catch (error) {
     console.warn('Could not restore user location:', error);
@@ -294,13 +312,26 @@ async function toggleFavoriteShop(shopName, btnEl) {
     if (btnEl.classList.contains('save-tag')) {
       btnEl.textContent = active ? '♥' : '♡';
     } else if (btnEl.id === 'drawer-toggle-alert') {
-      btnEl.innerHTML = active ? '♥ Following shop alerts' : '♡ Notify me on future drops';
+      btnEl.innerHTML = active ? '♥ Following shop' : '♡ Follow shop (in-app alerts)';
     }
   }
 
-  notify(active ? `🔔 Drop Alert Set: You will be notified when ${shopName} adds surplus!` : `Removed ${shopName} from your drop alerts.`);
   if (state.filter === 'Favorites') renderListings();
-  await saveFavoriteShopRemote(shopName, active);
+  const prev = followQueues.get(shopName) || Promise.resolve();
+  const nextOp = prev.catch(() => {}).then(async () => {
+    const { synced } = await saveFavoriteShopRemote(shopName, active);
+    if (active) {
+      notify(synced
+        ? `Following ${shopName} — you will see in-app alerts when surplus is posted.`
+        : `Saved ${shopName} on this device. Will sync when you are back online.`);
+    } else {
+      notify(synced
+        ? `Unfollowed ${shopName}.`
+        : `Removed ${shopName} on this device. Will sync when back online.`);
+    }
+  });
+  followQueues.set(shopName, nextOp);
+  await nextOp;
 }
 
 function checkActiveDropAlerts() {
@@ -326,7 +357,7 @@ const ORDER_STATUS_LABELS = {
 };
 
 function formatStatusLabel(status) {
-  return ORDER_STATUS_LABELS[status] || String(status || 'reserved');
+  return Object.hasOwn(ORDER_STATUS_LABELS, status) ? ORDER_STATUS_LABELS[status] : String(status || 'reserved');
 }
 
 function resetDiscoveryFilters() {
@@ -444,14 +475,15 @@ function renderListings() {
         <div class="card-photo-overlay"></div>
         <div class="card-top-tags">
           ${discount > 0 ? `<span class="discount-pill">Save ${discount}%</span>` : `<span class="category-tag">${escapeHTML(listing.category)}</span>`}
+          ${state.listingsFromCache ? '<span class="offline-pill">Cached</span>' : ''}
         </div>
         <span class="card-emoji card-emoji-fallback" aria-hidden="true">${escapeHTML(listing.image || '🥖')}</span>
-        <button class="save-tag ${favs.includes(listing.shop) ? 'active' : ''}" type="button" aria-label="Drop alert for ${escapeHTML(listing.shop)}" aria-pressed="${favs.includes(listing.shop)}" title="Toggle drop alerts for ${escapeHTML(listing.shop)}" data-favorite-shop="${escapeHTML(listing.shop)}">${favs.includes(listing.shop) ? '♥' : '♡'}</button>
+        <button class="save-tag ${favs.includes(listing.shop) ? 'active' : ''}" type="button" aria-label="Follow ${escapeHTML(listing.shop)}" aria-pressed="${favs.includes(listing.shop)}" title="Follow ${escapeHTML(listing.shop)} for in-app alerts" data-favorite-shop="${escapeHTML(listing.shop)}">${favs.includes(listing.shop) ? '♥' : '♡'}</button>
       </div>
       <div class="card-body">
         <div class="card-shop-row">
           <span class="card-shop">${escapeHTML(listing.shop)}${distanceHint}</span>
-          <span class="card-rating">★ ${listing.rating || '4.9'}</span>
+          ${listing.rating ? `<span class="card-rating">★ ${escapeHTML(listing.rating)}</span>` : ''}
         </div>
         <div class="card-title-row">
           <h3 class="card-title"><button type="button" class="card-title-btn" data-open-listing="${escapeHTML(listing.id)}">${escapeHTML(listing.title)}</button></h3>
@@ -516,6 +548,7 @@ function openListing(id) {
   if (!listing) return;
   state.selected = listing;
   state.quantity = 1;
+  state.pendingCheckout = null;
   const tags = (listing.tags || []).map((tag) => `<span>${escapeHTML(tag)}</span>`).join('');
   const isDemo = !state.config?.paypalConfigured;
   const isUrgent = Number(listing.quantity) <= 2;
@@ -533,7 +566,7 @@ function openListing(id) {
     </div>
     <div class="drawer-header-meta">
       <span class="drawer-shop-badge">🏪 <b>${escapeHTML(listing.shop)}</b></span>
-      <span class="drawer-rating-badge">★ ${listing.rating || '4.9'} (${listing.reviews || '42'} reviews)</span>
+      ${listing.rating ? `<span class="drawer-rating-badge">★ ${escapeHTML(listing.rating)}${listing.reviews ? ` (${escapeHTML(listing.reviews)} reviews)` : ''}</span>` : ''}
     </div>
     <h2 class="drawer-title" id="drawer-title">${escapeHTML(listing.title)}</h2>
     <p class="drawer-desc">${escapeHTML(listing.description)}</p>
@@ -542,7 +575,7 @@ function openListing(id) {
       <div class="detail-line"><span>Address</span><b>${escapeHTML(listing.address || 'See shop for location')}</b></div>
       <div class="detail-line"><span>Availability</span><b class="${isUrgent ? 'urgency-stock' : ''}">${isUrgent ? `⚡ Only ${listing.quantity} left` : `${listing.quantity} left`}</b></div>
     </div>
-    <div class="allergen-note"><b>Ingredients & allergens from the shop</b><br>${escapeHTML(listing.ingredients || 'Ask the shop directly about ingredients and allergens.')}</div>
+    <div class="allergen-note"><b>Ingredients & allergens from the shop</b><br>${escapeHTML(listing.ingredients || 'Ask the shop directly about ingredients and allergens.')}<br><small>Dietary: ${Array.isArray(listing.dietary) && listing.dietary.length ? escapeHTML(listing.dietary.join(', ')) : 'Not specified — ask the shop directly'}</small></div>
     <div class="drawer-tags">${tags}</div>
     <div class="buy-row">
       <div class="buy-price" id="buy-price">
@@ -558,15 +591,15 @@ function openListing(id) {
     ${checkout}
     <div class="drawer-secondary-actions">
       <button type="button" class="drawer-secondary-btn ${isFav ? 'active' : ''}" id="drawer-toggle-alert" aria-pressed="${isFav}">
-        ${isFav ? '♥ Following shop alerts' : '♡ Notify me on future drops'}
+        ${isFav ? '♥ Following shop' : '♡ Follow shop (in-app alerts)'}
       </button>
       <button type="button" class="drawer-secondary-btn" id="drawer-share-find">↗ Share find</button>
     </div>
     <div class="drawer-impact-box" style="margin-top:14px;">
       <span class="impact-icon">🌱</span>
       <div class="impact-text">
-        <strong>Estimated impact: ~${listing.co2Saved || '2.1 kg'} CO₂ saved</strong>
-        <span>Rescuing unsold food keeps fresh meals out of landfills.</span>
+        <strong>Estimated impact: ~${Number(listing.estimatedCo2Kg ?? state.config?.co2KgPerMeal ?? 2.45).toFixed(2)} kg CO₂ per bundle*</strong>
+        <span>*Standardized estimate per rescued meal bundle.</span>
       </div>
     </div>`;
   openDrawer();
@@ -578,7 +611,9 @@ function openListing(id) {
   document.querySelector('#drawer-share-find')?.addEventListener('click', () => shareListing(listing.id));
 
   const updateQuantity = (next) => {
-    state.quantity = Math.max(1, Math.min(listing.quantity, next));
+    const clamped = Math.max(1, Math.min(listing.quantity, next));
+    if (clamped !== state.quantity) state.pendingCheckout = null;
+    state.quantity = clamped;
     document.querySelector('#quantity-count').textContent = state.quantity;
     document.querySelector('#buy-price').innerHTML = `
       ${money(listing.price * state.quantity)} <small>/ ${state.quantity} bundle${state.quantity === 1 ? '' : 's'}</small>
@@ -592,41 +627,62 @@ function openListing(id) {
 
 async function demoPurchase(listing) {
   const button = document.querySelector('#demo-checkout');
+  if (!button || button.disabled) return;
+  const listingSnapshot = { ...listing };
+  const qtySnapshot = state.quantity;
   button.disabled = true;
   button.textContent = 'Saving your pickup…';
   try {
-    const createKey = makeIdempotencyKey('order-create');
-    const order = await api('/api/orders/create', { listingId: listing.id, quantity: state.quantity }, 'POST', { 'Idempotency-Key': createKey });
-    const result = await api('/api/orders/capture', { orderId: order.id, checkoutToken: order.checkoutToken }, 'POST', { 'Idempotency-Key': `${createKey}:capture` });
-    showSuccess(result, true);
+    let pending = state.pendingCheckout;
+    if (!pending || pending.listingId !== listingSnapshot.id || pending.quantity !== qtySnapshot) {
+      const createKey = makeIdempotencyKey('order-create');
+      const order = await api('/api/orders/create', { listingId: listingSnapshot.id, quantity: qtySnapshot }, 'POST', { 'Idempotency-Key': createKey });
+      pending = { listingId: listingSnapshot.id, quantity: qtySnapshot, createKey, order };
+      state.pendingCheckout = pending;
+    }
+    const result = await api('/api/orders/capture', { orderId: pending.order.id, checkoutToken: pending.order.checkoutToken }, 'POST', { 'Idempotency-Key': `${pending.createKey}:capture` });
+    state.pendingCheckout = null;
+    showSuccess(result, true, listingSnapshot, qtySnapshot);
   } catch (error) {
     notify(error.message);
-    button.disabled = false;
-    button.textContent = 'Reserve for pickup';
+    if (button.isConnected) {
+      button.disabled = false;
+      button.textContent = state.pendingCheckout ? 'Retry pickup confirmation' : 'Reserve for pickup';
+    }
   }
 }
 
-async function showSuccess(result, demo) {
+async function showSuccess(result, demo, listingSnapshot = state.selected, qtySnapshot = state.quantity) {
   playCelebrationChime();
   fireConfetti();
   const pickupCode = result.pickupCode || 'SAVED';
-  const title = result.listing || state.selected?.title || 'Surplus bundle';
+  const title = result.listing || listingSnapshot?.title || 'Surplus bundle';
+  const shop = listingSnapshot?.shop || 'Local shop';
+  const address = listingSnapshot?.address || 'See shop for location';
+  const pickupBy = listingSnapshot?.pickupBy || 'Today before closing';
+  const qty = qtySnapshot || 1;
   const qrSVG = renderQRCodeSVG(pickupCode, 130);
 
   saveBuyerPickup({
     id: result.order?.id || Date.now(),
     pickupCode,
     title,
-    shop: state.selected?.shop || 'Local shop',
-    address: state.selected?.address || 'See shop for location',
-    pickupBy: state.selected?.pickupBy || 'Today before closing',
-    quantity: state.quantity || 1,
-    price: (state.selected?.price || 0) * (state.quantity || 1),
+    shop,
+    address,
+    pickupBy,
+    quantity: qty,
+    price: (listingSnapshot?.price || 0) * qty,
     status: result.order?.status || 'reserved',
     demo: Boolean(demo),
     createdAt: new Date().toISOString()
   });
   updatePickupsBadge();
+
+  // Do not clobber the drawer if the user navigated to a different listing/view while checkout was in flight.
+  if (listingSnapshot?.id && state.selected?.id !== listingSnapshot.id) {
+    notify(`Pickup pass ${pickupCode} saved to My Pickups.`);
+    return;
+  }
 
   drawerContent.innerHTML = `
     <div class="pickup-success">
@@ -638,15 +694,15 @@ async function showSuccess(result, demo) {
         <div class="pass-qr">${qrSVG}</div>
         <div class="pickup-code">YOUR PICKUP CODE<strong>${escapeHTML(pickupCode)}</strong></div>
         <div class="pass-details">
-          <div><span>Shop</span><b>${escapeHTML(state.selected?.shop || 'Local shop')}</b></div>
-          <div><span>Pick up by</span><b>${escapeHTML(state.selected?.pickupBy || 'Today, closing')}</b></div>
-          <div><span>Quantity</span><b>${state.quantity || 1} bundle${(state.quantity || 1) === 1 ? '' : 's'}</b></div>
+          <div><span>Shop</span><b>${escapeHTML(shop)}</b></div>
+          <div><span>Pick up by</span><b>${escapeHTML(pickupBy)}</b></div>
+          <div><span>Quantity</span><b>${qty} bundle${qty === 1 ? '' : 's'}</b></div>
         </div>
       </div>
       <div class="next-steps-strip">
         <strong>What happens next</strong>
         <ol>
-          <li>Head to <b>${escapeHTML(state.selected?.address || 'the shop counter')}</b> before <b>${escapeHTML(state.selected?.pickupBy || 'closing')}</b>.</li>
+          <li>Head to <b>${escapeHTML(address)}</b> before <b>${escapeHTML(pickupBy)}</b>.</li>
           <li>Show this QR pass or code <b>${escapeHTML(pickupCode)}</b> at pickup.</li>
           <li>Reopen it anytime under <b>My Pickups</b> in the top bar.</li>
         </ol>
@@ -657,42 +713,57 @@ async function showSuccess(result, demo) {
       </div>
     </div>`;
 
-  document.querySelector('#done-button').addEventListener('click', async () => { closeDrawer(); await refreshListings(); });
-  document.querySelector('#view-pickups-btn').addEventListener('click', () => renderMyPickups());
+  document.querySelector('#done-button')?.addEventListener('click', async () => { closeDrawer(); await refreshListings(); });
+  document.querySelector('#view-pickups-btn')?.addEventListener('click', () => renderMyPickups());
+}
+
+function loadPaypalSdk() {
+  if (window.paypal) return Promise.resolve(window.paypal);
+  if (paypalSdkPromise) return paypalSdkPromise;
+  paypalSdkPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(state.config.paypalClientId)}&currency=${encodeURIComponent(state.config.currency)}&intent=capture`;
+    script.onload = () => resolve(window.paypal);
+    script.onerror = () => {
+      script.remove();
+      paypalSdkPromise = null;
+      reject(new Error('Could not load PayPal sandbox checkout.'));
+    };
+    document.head.append(script);
+  });
+  return paypalSdkPromise;
 }
 
 async function mountPaypal(listing) {
-  const mount = () => {
-    if (!window.paypal || !document.querySelector('#paypal-buttons')) return;
+  const listingSnapshot = { ...listing };
+  try {
+    const paypal = await loadPaypalSdk();
+    if (!paypal || state.selected?.id !== listingSnapshot.id || !document.querySelector('#paypal-buttons')) return;
     let activeCheckoutToken = null;
     let activeCreateKey = null;
-    window.paypal.Buttons({
+    let qtySnapshot = state.quantity;
+    paypal.Buttons({
       style: { layout: 'vertical', shape: 'rect', label: 'paypal', height: 42 },
       createOrder: async () => {
+        qtySnapshot = state.quantity;
         activeCreateKey = makeIdempotencyKey('pp-create');
-        const created = await api('/api/orders/create', { listingId: listing.id, quantity: state.quantity }, 'POST', { 'Idempotency-Key': activeCreateKey });
+        const created = await api('/api/orders/create', { listingId: listingSnapshot.id, quantity: qtySnapshot }, 'POST', { 'Idempotency-Key': activeCreateKey });
         activeCheckoutToken = created.checkoutToken;
         return created.id;
       },
       onApprove: async (data) => {
         try {
           const result = await api('/api/orders/capture', { orderId: data.orderID, checkoutToken: activeCheckoutToken }, 'POST', { 'Idempotency-Key': `${activeCreateKey || makeIdempotencyKey('pp')}:capture` });
-          showSuccess(result, false);
+          showSuccess(result, false, listingSnapshot, qtySnapshot);
         } catch (error) {
           notify(error.message);
         }
       },
       onError: (error) => notify(error.message || 'PayPal checkout could not complete.')
     }).render('#paypal-buttons');
-  };
-  if (window.paypal) return mount();
-  if (state.paypalLoaded) return;
-  state.paypalLoaded = true;
-  const script = document.createElement('script');
-  script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(state.config.paypalClientId)}&currency=${encodeURIComponent(state.config.currency)}&intent=capture`;
-  script.onload = mount;
-  script.onerror = () => notify('Could not load PayPal sandbox checkout.');
-  document.head.append(script);
+  } catch (error) {
+    notify(error.message || 'Could not load PayPal sandbox checkout.');
+  }
 }
 
 async function renderMyPickups() {
@@ -709,9 +780,9 @@ async function renderMyPickups() {
       <div class="user-impact-card">
         <div class="user-impact-title">🌱 Your Food Rescue Impact</div>
         <div class="user-impact-stats">
-          <div><strong>${pickups.reduce((acc, t) => acc + (Number(t.quantity) || 1), 0)}</strong><span>Meals saved</span></div>
-          <div><strong>$${(pickups.reduce((acc, t) => acc + (Number(t.quantity) || 1), 0) * 14.5).toFixed(0)}</strong><span>Dollars saved</span></div>
-          <div><strong>${(pickups.reduce((acc, t) => acc + (Number(t.quantity) || 1), 0) * 2.45).toFixed(1)} kg</strong><span>CO₂ diverted</span></div>
+          <div><strong>${pickups.reduce((acc, t) => acc + (Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : 0), 0)}</strong><span>Meals saved</span></div>
+          <div><strong>$${(pickups.reduce((acc, t) => acc + (Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : 0), 0) * 14.5).toFixed(0)}</strong><span>Dollars saved</span></div>
+          <div><strong>${(pickups.reduce((acc, t) => acc + (Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : 0), 0) * Number(state.config?.co2KgPerMeal ?? 2.45)).toFixed(1)} kg</strong><span>CO₂ diverted*</span></div>
         </div>
         <button type="button" class="user-impact-share-btn" id="share-my-impact-btn">Share My Eco-Impact ↗</button>
       </div>` : ''}
@@ -744,8 +815,9 @@ async function renderMyPickups() {
     </div>`;
   openDrawer();
   document.querySelector('#share-my-impact-btn')?.addEventListener('click', async () => {
-    const totalMeals = pickups.reduce((acc, t) => acc + (Number(t.quantity) || 1), 0);
-    const text = `I've rescued ${totalMeals} meals and kept ${(totalMeals * 2.45).toFixed(1)} kg of CO₂ out of landfills using LastPlate! 🌱`;
+    const totalMeals = pickups.reduce((acc, t) => acc + (Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : 0), 0);
+    const co2Factor = Number(state.config?.co2KgPerMeal ?? 2.45);
+    const text = `I've rescued ${totalMeals} meals and kept ${(totalMeals * co2Factor).toFixed(1)} kg of CO₂ out of landfills using LastPlate! 🌱`;
     try {
       if (navigator.share) await navigator.share({ title: 'My LastPlate Impact', text, url: window.location.origin });
       else {
@@ -759,8 +831,25 @@ async function renderMyPickups() {
 }
 
 async function refreshListings() {
-  state.listings = await api('/api/listings');
+  const reqId = ++listingsReqId;
+  const items = await api('/api/listings');
+  if (reqId !== listingsReqId) return;
+  state.listings = items;
   renderListings();
+}
+
+function updateOfflineStatus() {
+  const banner = document.querySelector('#offline-banner');
+  const text = document.querySelector('#offline-banner-text');
+  if (!banner || !text) return;
+
+  const show = state.isOffline || state.listingsFromCache;
+  banner.classList.toggle('hidden', !show);
+  if (state.listingsFromCache) {
+    text.textContent = 'Showing cached listings. You appear to be offline — live stock may have changed.';
+  } else if (state.isOffline) {
+    text.textContent = 'No internet connection. Saved passes remain accessible; checkout requires a connection.';
+  }
 }
 
 function renderAboutUs() {
@@ -814,6 +903,10 @@ document.querySelector('#ai-search-form').addEventListener('submit', async (even
   event.preventDefault();
   const query = document.querySelector('#ai-query').value.trim();
   if (!query) return;
+  aiAbortController?.abort();
+  const controller = new AbortController();
+  aiAbortController = controller;
+  const reqId = ++aiReqId;
   const button = document.querySelector('#ai-search-button');
   const results = document.querySelector('#ai-results');
   button.disabled = true;
@@ -822,20 +915,31 @@ document.querySelector('#ai-search-form').addEventListener('submit', async (even
   state.recommendations = [];
   renderListings();
   try {
-    const data = await api('/api/ai/recommend', { query });
+    const data = await api('/api/ai/recommend', { query }, 'POST', {}, { signal: controller.signal });
+    if (reqId !== aiReqId) return;
     state.recommendations = data.recommendations || [];
     results.className = 'ai-results';
     results.innerHTML = `<p>${escapeHTML(data.message)}${state.recommendations.length ? ` <b>${state.recommendations.length} match${state.recommendations.length === 1 ? '' : 'es'} below.</b>` : ''}</p><button type="button" id="clear-ai-results">Clear</button>`;
-    document.querySelector('#clear-ai-results')?.addEventListener('click', () => { state.recommendations = []; results.classList.add('hidden'); renderListings(); });
+    document.querySelector('#clear-ai-results')?.addEventListener('click', () => {
+      aiReqId += 1;
+      aiAbortController?.abort();
+      state.recommendations = [];
+      results.classList.add('hidden');
+      renderListings();
+    });
     renderListings();
+    results.classList.remove('hidden');
   } catch (error) {
+    if (error?.name === 'AbortError' || reqId !== aiReqId) return;
     results.className = 'ai-results error';
     results.innerHTML = `<p>${escapeHTML(error.message)}</p><button type="button" id="dismiss-ai-error">Dismiss</button>`;
     document.querySelector('#dismiss-ai-error')?.addEventListener('click', () => results.classList.add('hidden'));
-  } finally {
-    button.disabled = false;
-    button.innerHTML = 'Find my match <span>↗</span>';
     results.classList.remove('hidden');
+  } finally {
+    if (reqId === aiReqId) {
+      button.disabled = false;
+      button.innerHTML = 'Find my match <span>↗</span>';
+    }
   }
 });
 
@@ -849,8 +953,8 @@ document.querySelectorAll('.prompt-chip').forEach((chip) => {
   });
 });
 
-document.querySelector('#open-seller').addEventListener('click', openSeller);
-document.querySelector('#open-seller-lower').addEventListener('click', openSeller);
+document.querySelector('#open-seller').addEventListener('click', () => openSeller('overview'));
+document.querySelector('#open-seller-lower').addEventListener('click', () => openSeller('overview'));
 document.querySelector('#open-my-pickups')?.addEventListener('click', renderMyPickups);
 document.querySelector('#open-about')?.addEventListener('click', (e) => {
   e.preventDefault();
@@ -909,6 +1013,52 @@ document.querySelector('#empty-state')?.addEventListener('click', (event) => {
   if (event.target.closest('[data-reset-filters]')) resetDiscoveryFilters();
 });
 
+window.addEventListener('online', () => {
+  state.isOffline = false;
+  updateOfflineStatus();
+  refreshListings().catch(() => {});
+});
+
+window.addEventListener('offline', () => {
+  state.isOffline = true;
+  updateOfflineStatus();
+});
+
+window.addEventListener('lastplate:offline', (event) => {
+  const detail = event.detail || {};
+  const prevCached = state.listingsFromCache;
+  state.isOffline = Boolean(detail.offline) || !navigator.onLine;
+  if (detail.path === '/api/listings') {
+    state.listingsFromCache = Boolean(detail.cached);
+  }
+  updateOfflineStatus();
+  if (prevCached !== state.listingsFromCache && state.listings.length > 0) {
+    renderListings();
+  }
+});
+
+document.querySelector('#offline-retry-btn')?.addEventListener('click', async (event) => {
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  btn.textContent = 'Checking…';
+  try {
+    state.config = await api('/api/config');
+    await refreshListings();
+    if (!state.listingsFromCache) {
+      state.isOffline = false;
+      notify('Back online — listings refreshed.');
+    } else {
+      notify('Still offline. Showing cached listings.');
+    }
+  } catch (error) {
+    notify(error.message || 'Still offline. Please try again.');
+  } finally {
+    updateOfflineStatus();
+    btn.disabled = false;
+    btn.textContent = 'Retry';
+  }
+});
+
 setInterval(() => {
   if (state.view !== 'grid') return;
   document.querySelectorAll('.countdown-badge[data-pickup-by]').forEach((badge) => {
@@ -917,6 +1067,7 @@ setInterval(() => {
 }, 30000);
 
 async function init() {
+  updateOfflineStatus();
   try {
     loadUserLocation();
     updateLocationPill();

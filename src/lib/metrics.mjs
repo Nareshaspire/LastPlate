@@ -1,3 +1,6 @@
+const MAX_HTTP_METRIC_KEYS = 500;
+const escapePromLabel = (value) => String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+
 export function createMetrics() {
   const startedAt = Date.now();
   const counters = {
@@ -22,7 +25,10 @@ export function createMetrics() {
   return {
     recordHttpRequest(method, route, statusCode, durationMs) {
       const statusClass = `${Math.floor(statusCode / 100)}xx`;
-      const key = `${method}|${route}|${statusClass}`;
+      const rawKey = `${method}|${route}|${statusClass}`;
+      const key = counters.httpRequestsTotal.has(rawKey) || counters.httpRequestsTotal.size < MAX_HTTP_METRIC_KEYS
+        ? rawKey
+        : `${method}|other|${statusClass}`;
       counters.httpRequestsTotal.set(key, (counters.httpRequestsTotal.get(key) || 0) + 1);
 
       durationTotal += 1;
@@ -39,7 +45,7 @@ export function createMetrics() {
     },
 
     increment(name, amount = 1) {
-      if (typeof counters[name] === 'number') {
+      if (Object.hasOwn(counters, name) && typeof counters[name] === 'number') {
         counters[name] += amount;
       }
     },
@@ -87,7 +93,7 @@ export function createMetrics() {
       ];
       for (const [key, count] of counters.httpRequestsTotal.entries()) {
         const [method, route, statusClass] = key.split('|');
-        lines.push(`lastplate_http_requests_total{method="${method}",route="${route}",status_class="${statusClass}"} ${count}`);
+        lines.push(`lastplate_http_requests_total{method="${escapePromLabel(method)}",route="${escapePromLabel(route)}",status_class="${escapePromLabel(statusClass)}"} ${count}`);
       }
       lines.push('# HELP lastplate_http_request_duration_ms HTTP request latency histogram');
       lines.push('# TYPE lastplate_http_request_duration_ms histogram');

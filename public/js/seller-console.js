@@ -25,6 +25,15 @@ export function createSellerConsole({
   refreshListings
 }) {
   let currentSession = null;
+  let verifyRefreshTimer = null;
+  let sellerReqId = 0;
+
+  function clearVerifyRefreshTimer() {
+    if (verifyRefreshTimer) {
+      clearTimeout(verifyRefreshTimer);
+      verifyRefreshTimer = null;
+    }
+  }
 
   async function renderWebhookDeliveries(webhookId, container) {
     try {
@@ -75,6 +84,7 @@ export function createSellerConsole({
         <div class="form-grid"><div><label class="form-label" for="original-value">Usual value per bundle</label><input class="form-control" id="original-value" name="originalValue" type="number" min="0" max="500" step="0.5" value="24" required></div><div><label class="form-label" for="quantity">Bundle quantity</label><input class="form-control" id="quantity" name="quantity" type="number" min="1" max="100" value="4" required></div></div>
         <div class="form-grid"><div><label class="form-label" for="pickup-by">Pick up by</label><input class="form-control" id="pickup-by" name="pickupBy" value="${escapeHTML(defaultStore?.defaultPickupBy || 'Today, 7:00 pm')}" required></div><div><label class="form-label" for="address">Pickup address</label><input class="form-control" id="address" name="address" value="${escapeHTML(defaultStore?.address || '12 King Street West')}" required></div></div>
         <label class="form-label" for="ingredients">Ingredients & allergen information</label><textarea class="form-control" id="ingredients" name="ingredients" rows="2" placeholder="Only include ingredient and allergen information you are confident about." required></textarea>
+        <fieldset class="dietary-fieldset"><legend class="form-label">Dietary tags (only select what your shop confirms)</legend><div class="dietary-checkbox-grid"><label class="dietary-check"><input type="checkbox" name="dietary" value="Vegan"> Vegan</label><label class="dietary-check"><input type="checkbox" name="dietary" value="Vegetarian"> Vegetarian</label><label class="dietary-check"><input type="checkbox" name="dietary" value="Gluten-Free"> Gluten-Free</label><label class="dietary-check"><input type="checkbox" name="dietary" value="Halal"> Halal</label></div></fieldset>
         <label class="form-label" for="notes">Other seller notes</label><input class="form-control" id="notes" name="notes" placeholder="e.g. packed in a paper bag">
         <div class="seller-actions"><button class="button button-outline" id="draft-button" type="button">✦ Draft with AI</button><button class="button button-dark" id="publish-button" type="submit">Publish find <span>↗</span></button></div>
         <div class="ai-status"><span class="ai-stars">✳</span><span id="ai-status-text">AI makes a first draft; you stay in control.</span></div><div id="seller-preview"></div>
@@ -116,13 +126,23 @@ export function createSellerConsole({
 
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      const values = Object.fromEntries(new FormData(form).entries());
+      const formData = new FormData(form);
+      const values = Object.fromEntries(formData.entries());
+      const dietary = formData.getAll('dietary').map(String);
       const approvedTitle = document.querySelector('#draft-title')?.value.trim() || `${values.category || 'Surplus'} Bundle`;
       const approvedDescription = document.querySelector('#draft-description')?.value.trim() || String(values.items || '').trim();
       if (approvedDescription.length < 10) {
         return notify('Add at least 10 characters describing what is inside (or tap "Draft with AI").');
       }
-      const tags = form.dataset.tags ? JSON.parse(form.dataset.tags) : [];
+      let tags = [];
+      if (form.dataset.tags) {
+        try {
+          const parsed = JSON.parse(form.dataset.tags);
+          if (Array.isArray(parsed)) tags = parsed;
+        } catch {
+          tags = [];
+        }
+      }
       const button = document.querySelector('#publish-button');
       button.disabled = true;
       button.textContent = 'Publishing…';
@@ -130,6 +150,7 @@ export function createSellerConsole({
         await api('/api/listings', {
           ...values,
           tags,
+          dietary,
           title: approvedTitle,
           description: approvedDescription,
           image: values.category === 'Bakery' ? '🥐' : values.category === 'Cafe' ? '☕' : '🥬'
@@ -146,6 +167,7 @@ export function createSellerConsole({
   }
 
   function showSellerAuth(mode = 'login') {
+    sellerReqId += 1;
     const isSignup = mode === 'signup';
     drawerContent.innerHTML = `<section class="seller-auth"><div class="eyebrow"><span class="eyebrow-dot"></span> ENTERPRISE MERCHANT PORTAL</div><h2>${isSignup ? 'Create your organization' : 'Welcome back'}</h2><p>${isSignup ? 'Onboard your shop or multi-store brand with RBAC, QR verification, and real-time analytics.' : 'Sign in to manage stores, team roles, listings, and pickup verification.'}</p>
       <form id="seller-auth-form">
@@ -173,7 +195,7 @@ export function createSellerConsole({
     });
   }
 
-  async function renderSellerDashboard(sessionData, activeTab = 'overview') {
+  async function renderSellerDashboard(sessionData, activeTab = 'overview', reqId = sellerReqId) {
     currentSession = sessionData;
     const user = sessionData?.user || sessionData;
     const activeOrg = sessionData?.activeOrg || { name: user?.name, role: 'owner' };
@@ -196,6 +218,7 @@ export function createSellerConsole({
       canManageApiKeys ? api('/api/org/api-keys').catch(() => ({ apiKeys: [] })) : Promise.resolve({ apiKeys: [] }),
       canManageWebhooks ? api('/api/org/webhooks').catch(() => ({ webhooks: [] })) : Promise.resolve({ webhooks: [] })
     ]);
+    if (reqId !== sellerReqId) return;
 
     const listings = listingResult.listings || [];
     const orders = orderResult.orders || [];
@@ -209,7 +232,7 @@ export function createSellerConsole({
     const pendingCount = orders.filter((order) => ['reserved', 'paid', 'ready'].includes(order.status)).length;
     const analytics = analyticsResult?.analytics || {
       recoveredRevenue: orders.filter((o) => o.status !== 'cancelled').reduce((acc, o) => acc + Number(o.total || 0), 0),
-      mealsRescued: orders.filter((o) => o.status !== 'cancelled').reduce((acc, o) => acc + Number(o.quantity || 1), 0),
+      mealsRescued: orders.filter((o) => o.status !== 'cancelled').reduce((acc, o) => acc + (Number.isFinite(Number(o.quantity)) ? Number(o.quantity) : 0), 0),
       fulfillmentRate: 100
     };
 
@@ -309,7 +332,13 @@ export function createSellerConsole({
         feedback.innerHTML = `<b>✓ Verified:</b> ${escapeHTML(res.message)}`;
         input.value = '';
         notify('Pickup verified successfully!');
-        setTimeout(() => openSeller('overview'), 1600);
+        clearVerifyRefreshTimer();
+        verifyRefreshTimer = setTimeout(() => {
+          verifyRefreshTimer = null;
+          if (document.querySelector('#seller-verify-form')) {
+            openSeller('overview');
+          }
+        }, 1600);
       } catch (err) {
         feedback.className = 'verify-feedback error';
         feedback.innerHTML = `<b>✕ Not Verified:</b> ${escapeHTML(err.message)}`;
@@ -347,12 +376,16 @@ export function createSellerConsole({
   }
 
   async function openSeller(activeTab = 'overview') {
+    clearVerifyRefreshTimer();
+    const reqId = ++sellerReqId;
     const tab = typeof activeTab === 'string' ? activeTab : 'overview';
     try {
       await ensureSellerStylesLoaded();
       const sessionData = await api('/api/auth/me');
-      await renderSellerDashboard(sessionData, tab);
+      if (reqId !== sellerReqId) return;
+      await renderSellerDashboard(sessionData, tab, reqId);
     } catch (error) {
+      if (reqId !== sellerReqId) return;
       if (error.message !== 'Authentication required.') return notify(error.message);
       showSellerAuth('login');
     }
@@ -373,6 +406,7 @@ export function createSellerConsole({
       return;
     }
     if (event.target.closest('#seller-logout')) {
+      clearVerifyRefreshTimer();
       try { await api('/api/auth/logout', undefined, 'POST'); currentSession = null; showSellerAuth('login'); } catch (error) { notify(error.message); }
       return;
     }
@@ -389,7 +423,8 @@ export function createSellerConsole({
     const presetBtn = event.target.closest('.preset-btn');
     if (presetBtn) {
       const form = document.querySelector('#seller-form');
-      const p = PRESETS[presetBtn.dataset.preset];
+      const presetKey = presetBtn.dataset.preset;
+      const p = Object.hasOwn(PRESETS, presetKey) ? PRESETS[presetKey] : null;
       if (form && p) {
         form.querySelector('#items').value = p.items;
         form.querySelector('#original-value').value = p.val;

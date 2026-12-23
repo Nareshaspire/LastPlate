@@ -124,7 +124,7 @@ export function createAnalyticsService({ db }) {
     };
   }
 
-  function listOrganizationsOverview() {
+  function listOrganizationsOverview({ limit = 50, offset = 0 } = {}) {
     return db.prepare(`
       SELECT o.id, o.name, o.slug, o.plan, o.currency, o.created_at,
              (SELECT COUNT(*) FROM stores s WHERE s.organization_id = o.id) AS store_count,
@@ -132,7 +132,8 @@ export function createAnalyticsService({ db }) {
              (SELECT COUNT(*) FROM listings l WHERE l.organization_id = o.id AND l.status = 'active') AS active_listings
       FROM organizations o
       ORDER BY o.id ASC
-    `).all().map((row) => ({
+      LIMIT ? OFFSET ?
+    `).all(limit, offset).map((row) => ({
       id: row.id,
       name: row.name,
       slug: row.slug,

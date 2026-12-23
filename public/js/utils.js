@@ -5,6 +5,8 @@ export const escapeHTML = (value = '') => String(value).replace(
 
 const moneyFormatters = new Map();
 
+const MAX_FORMATTERS = 16;
+
 export function formatMoney(amount, currency = 'USD') {
   const code = String(currency || 'USD').toUpperCase();
   let formatter = moneyFormatters.get(code);
@@ -14,6 +16,9 @@ export function formatMoney(amount, currency = 'USD') {
       currency: code,
       maximumFractionDigits: 0
     });
+    if (moneyFormatters.size >= MAX_FORMATTERS) {
+      moneyFormatters.delete(moneyFormatters.keys().next().value);
+    }
     moneyFormatters.set(code, formatter);
   }
   return formatter.format(Number(amount || 0));
@@ -38,8 +43,13 @@ export function getOrCreateClientId() {
   }
 }
 
-export async function api(path, body, method = body ? 'POST' : 'GET', extraHeaders = {}, { timeoutMs = 12000 } = {}) {
+export async function api(path, body, method = body ? 'POST' : 'GET', extraHeaders = {}, { timeoutMs = 12000, signal: externalSignal = null } = {}) {
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const options = { method, signal: controller.signal };
   const headers = {
@@ -53,26 +63,43 @@ export async function api(path, body, method = body ? 'POST' : 'GET', extraHeade
   options.headers = headers;
 
   let response;
+  let data;
   try {
     response = await fetch(path, options);
+
+    const isOfflineCache = response.headers.get('X-LastPlate-Offline') === '1';
+    if (typeof window !== 'undefined') {
+      if (isOfflineCache) {
+        window.dispatchEvent(new CustomEvent('lastplate:offline', { detail: { offline: true, cached: true, path } }));
+      } else if (response.ok && (path === '/api/listings' || path === '/api/config')) {
+        window.dispatchEvent(new CustomEvent('lastplate:offline', { detail: { offline: false, cached: false, path } }));
+      }
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      if (!response.ok) {
+        throw new Error(`Request failed (${response.status}). Please try again.`);
+      }
+      throw new Error('Unexpected response format from server.');
+    }
+
+    data = await response.json();
   } catch (error) {
     if (error?.name === 'AbortError') {
+      if (externalSignal?.aborted) {
+        const abortErr = new Error('Request cancelled.');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       throw new Error('Request timed out. Please check your connection and try again.');
     }
     throw error;
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 
-  const contentType = response.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    if (!response.ok) {
-      throw new Error(`Request failed (${response.status}). Please try again.`);
-    }
-    throw new Error('Unexpected response format from server.');
-  }
-
-  const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Something went wrong');
   return data;
 }
@@ -122,7 +149,7 @@ export function resolvePostalCodeLocation(input) {
   const cleaned = normalizePostalCode(input);
   if (!cleaned) return null;
   const prefix = cleaned.slice(0, 3);
-  const anchor = postalCodeLookup[prefix] || {
+  const anchor = Object.hasOwn(postalCodeLookup, prefix) ? postalCodeLookup[prefix] : {
     lat: 43.6532 + ((prefix.charCodeAt(0) - 65) / 18) * 0.14,
     lng: -79.3832 + (((prefix.charCodeAt(1) % 5) - 2) * 0.12),
     label: `Toronto (${prefix})`

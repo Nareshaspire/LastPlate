@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { isValidClientId } from '../lib/validators.mjs';
+import { isValidClientId, parsePagination } from '../lib/validators.mjs';
 
 const captureOrderSchema = z.object({
   orderId: z.union([z.string().trim().min(1).max(128), z.number().int().min(1)]).optional(),
@@ -19,6 +19,18 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
     try {
       const orders = orderService.listForBuyerClient(req.headers['x-client-id']);
       res.json({ orders });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/orders/:id', (req, res, next) => {
+    try {
+      const order = orderService.getOrderById(req.params.id, {
+        auth: req.auth || null,
+        rawClientId: req.headers['x-client-id'] || ''
+      });
+      res.json({ order });
     } catch (error) {
       next(error);
     }
@@ -55,16 +67,17 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
 
   router.get('/seller/orders', authMiddleware.requirePermission('orders:read'), (req, res, next) => {
     try {
-      const orders = orderService.listForOrganization(req.auth);
+      const { limit, offset } = parsePagination(req.query, { defaultLimit: 50, maxLimit: 100 });
+      const orders = orderService.listForOrganization(req.auth, { limit, offset });
       res.json({ orders });
     } catch (error) {
       next(error);
     }
   });
 
-  router.patch('/orders/:id/status', authMiddleware.requirePermission('orders:manage'), (req, res, next) => {
+  router.patch('/orders/:id/status', authMiddleware.requirePermission('orders:manage'), async (req, res, next) => {
     try {
-      const order = orderService.updateStatus(req.auth, req.params.id, req.body);
+      const order = await orderService.updateStatus(req.auth, req.params.id, req.body);
       res.json({
         order: {
           id: order.id,
@@ -72,6 +85,15 @@ export function createOrderRoutes({ orderService, authMiddleware, idempotency })
           listingTitle: order.listingTitle
         }
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/payments/webhook', async (req, res, next) => {
+    try {
+      const result = await orderService.handlePayPalWebhook({ headers: req.headers, body: req.body });
+      res.json(result);
     } catch (error) {
       next(error);
     }

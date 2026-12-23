@@ -262,6 +262,24 @@ const MIGRATIONS = [
         CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_retry ON webhook_deliveries(status, next_retry_at);
       `);
     }
+  },
+  {
+    version: 4,
+    name: 'explicit_dietary_and_org_scoped_subscriptions',
+    up(db) {
+      addColumnIfMissing(db, 'listings', 'dietary_tags', "TEXT NOT NULL DEFAULT '[]'");
+      addColumnIfMissing(db, 'buyer_subscriptions', 'organization_id', 'INTEGER');
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_buyer_subscriptions_org ON buyer_subscriptions(organization_id);
+        UPDATE buyer_subscriptions
+        SET organization_id = (
+          SELECT o.id FROM organizations o
+          WHERE LOWER(o.name) = LOWER(buyer_subscriptions.shop_name)
+          LIMIT 1
+        )
+        WHERE organization_id IS NULL;
+      `);
+    }
   }
 ];
 

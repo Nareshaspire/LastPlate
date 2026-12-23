@@ -52,10 +52,11 @@ function sanitize(value, depth = 0) {
 }
 
 export function createLogger(minLevel = 'info') {
-  const threshold = LEVELS[minLevel] ?? LEVELS.info;
+  const threshold = Object.hasOwn(LEVELS, minLevel) ? LEVELS[minLevel] : LEVELS.info;
 
   function emit(level, message, meta = {}) {
-    if ((LEVELS[level] ?? LEVELS.info) < threshold) return;
+    const levelValue = Object.hasOwn(LEVELS, level) ? LEVELS[level] : LEVELS.info;
+    if (levelValue < threshold) return;
     const ctx = requestContext.getStore() || {};
     const entry = {
       timestamp: new Date().toISOString(),

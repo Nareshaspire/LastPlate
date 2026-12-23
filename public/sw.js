@@ -1,4 +1,6 @@
-const CACHE_NAME = 'lastplate-cache-v8';
+const CACHE_NAME = 'lastplate-cache-v14';
+const API_CACHE_NAME = 'lastplate-api-v1';
+const CACHEABLE_PUBLIC_API_PATHS = new Set(['/api/listings', '/api/config']);
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -41,7 +43,9 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+        keys
+          .filter((key) => key !== CACHE_NAME && key !== API_CACHE_NAME)
+          .map((key) => caches.delete(key))
       );
     }).then(() => self.clients.claim())
   );
@@ -57,8 +61,43 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // For API calls, try network first, fallback to offline response if applicable
+  // Public read-only API endpoints use network-first with offline cache fallback;
+  // private/authenticated endpoints remain strictly network-only.
   if (url.pathname.startsWith('/api/')) {
+    if (CACHEABLE_PUBLIC_API_PATHS.has(url.pathname)) {
+      event.respondWith(
+        fetch(request)
+          .then((networkResponse) => {
+            if (networkResponse && networkResponse.ok && networkResponse.type === 'basic') {
+              const responseToCache = networkResponse.clone();
+              caches.open(API_CACHE_NAME).then((cache) => {
+                cache.put(request, responseToCache);
+              });
+            }
+            return networkResponse;
+          })
+          .catch(() => {
+            return caches.open(API_CACHE_NAME).then((cache) => cache.match(request)).then(async (cachedResponse) => {
+              if (!cachedResponse) {
+                return new Response(JSON.stringify({ error: 'You are currently offline. Local passes remain accessible.' }), {
+                  headers: { 'content-type': 'application/json' },
+                  status: 503
+                });
+              }
+              const headers = new Headers(cachedResponse.headers);
+              headers.set('X-LastPlate-Offline', '1');
+              const body = await cachedResponse.blob();
+              return new Response(body, {
+                status: cachedResponse.status,
+                statusText: cachedResponse.statusText,
+                headers
+              });
+            });
+          })
+      );
+      return;
+    }
+
     event.respondWith(
       fetch(request).catch(() => {
         return new Response(JSON.stringify({ error: 'You are currently offline. Local passes remain accessible.' }), {

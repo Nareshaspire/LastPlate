@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { generatePickupCode, signCheckoutToken, verifyCheckoutToken } from '../lib/crypto.mjs';
-import { BadGatewayError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.mjs';
+import { AppError, AuthenticationError, BadGatewayError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../lib/errors.mjs';
 import { isValidClientId } from '../lib/validators.mjs';
 
 export const createOrderSchema = z.object({
@@ -45,6 +45,27 @@ function formatOrder(row) {
     expiresAt: row.expires_at || null,
     verifiedAt: row.verified_at || null,
     paypalOrderId: row.paypal_order_id || null
+  };
+}
+
+function formatBuyerOrder(row) {
+  const title = row.listing_title_snapshot || row.listing_title || row.title || null;
+  return {
+    id: row.id,
+    listingId: row.listing_id,
+    title,
+    listingTitle: title,
+    shop: row.shop_name || row.store_name || 'Local shop',
+    storeName: row.store_name || null,
+    quantity: Number(row.quantity || 0),
+    total: Number(row.total || 0),
+    status: row.status,
+    pickupCode: row.pickup_code,
+    pickupBy: row.pickup_by_snapshot || row.pickup_by || 'Today, 7:00 pm',
+    address: row.address_snapshot || row.address || '',
+    demo: !row.paypal_order_id,
+    createdAt: row.created_at,
+    verifiedAt: row.verified_at || null
   };
 }
 
@@ -109,6 +130,79 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
       throw new Error(data.message || data.details?.[0]?.description || 'Could not capture PayPal payment');
     }
     return data;
+  }
+
+  function extractPayPalCapture(paypalResponse) {
+    const capture = paypalResponse?.purchase_units?.[0]?.payments?.captures?.[0];
+    if (capture) return capture;
+    if (paypalResponse?.amount && paypalResponse?.id) return paypalResponse;
+    return null;
+  }
+
+  function assertCapturedAmountMatches(capture, order) {
+    if (!capture?.amount) return;
+    const expectedCurrency = String(config.currency || '').toUpperCase();
+    const capturedCurrency = String(capture.amount.currency_code || '').toUpperCase();
+    const capturedValue = Number(capture.amount.value);
+    const expectedValue = Number(order.total);
+    if (!capturedCurrency || capturedCurrency !== expectedCurrency) {
+      throw new ConflictError(`Captured currency (${capturedCurrency || 'unknown'}) does not match expected ${expectedCurrency}.`);
+    }
+    if (!Number.isFinite(capturedValue) || Math.abs(capturedValue - expectedValue) > 0.005) {
+      throw new ConflictError(`Captured amount (${capture.amount.value}) does not match expected order total (${expectedValue.toFixed(2)}).`);
+    }
+  }
+
+  async function refundPayPalOrder(paypalOrderId, orderTotal) {
+    const token = await paypalToken();
+    const lookupRes = await fetch(`${paypalBaseUrl}/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}`, {
+      headers: { authorization: `Bearer ${token}` }
+    });
+    const lookupData = await lookupRes.json();
+    if (!lookupRes.ok) {
+      throw new Error(lookupData.message || 'Could not retrieve PayPal capture for refund.');
+    }
+    const capture = extractPayPalCapture(lookupData);
+    if (!capture?.id) {
+      throw new Error('No PayPal capture ID found to refund.');
+    }
+    const refundRes = await fetch(`${paypalBaseUrl}/v2/payments/captures/${encodeURIComponent(capture.id)}/refund`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({
+        amount: { currency_code: config.currency, value: Number(orderTotal).toFixed(2) }
+      })
+    });
+    const refundData = await refundRes.json();
+    if (!refundRes.ok) {
+      throw new Error(refundData.message || refundData.details?.[0]?.description || 'Could not refund PayPal payment.');
+    }
+    return refundData;
+  }
+
+  async function verifyPayPalWebhookSignature(headers, eventBody) {
+    const token = await paypalToken();
+    const response = await fetch(`${paypalBaseUrl}/v1/notifications/verify-webhook-signature`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({
+        auth_algo: headers['paypal-auth-algo'],
+        cert_url: headers['paypal-cert-url'],
+        transmission_id: headers['paypal-transmission-id'],
+        transmission_sig: headers['paypal-transmission-sig'],
+        transmission_time: headers['paypal-transmission-time'],
+        webhook_id: config.paypalWebhookId,
+        webhook_event: eventBody
+      })
+    });
+    const data = await response.json();
+    return response.ok && data.verification_status === 'SUCCESS';
   }
 
   function joinedOrder(orderId) {
@@ -334,6 +428,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
       if (captured.status !== 'COMPLETED') {
         throw new ConflictError('PayPal has not completed this payment.');
       }
+      assertCapturedAmountMatches(extractPayPalCapture(captured), order);
 
       const now = new Date().toISOString();
       const changed = db.prepare("UPDATE orders SET status = 'paid', expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'created'")
@@ -381,7 +476,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     };
   }
 
-  function listForOrganization(auth) {
+  function listForOrganization(auth, { limit = 50, offset = 0 } = {}) {
     const orgId = auth.activeOrg.id;
     const storeScope = auth.activeOrg.storeId;
     const rows = storeScope
@@ -394,7 +489,8 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
             AND COALESCE(o.store_id, l.store_id) = ?
             AND o.status != 'created'
           ORDER BY o.created_at DESC
-        `).all(orgId, storeScope)
+          LIMIT ? OFFSET ?
+        `).all(orgId, storeScope, limit, offset)
       : db.prepare(`
           SELECT o.*, l.title AS listing_title, l.pickup_by, l.address, s.name AS store_name
           FROM orders o
@@ -403,12 +499,13 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
           WHERE COALESCE(o.organization_id, l.organization_id) = ?
             AND o.status != 'created'
           ORDER BY o.created_at DESC
-        `).all(orgId);
+          LIMIT ? OFFSET ?
+        `).all(orgId, limit, offset);
 
     return rows.map(formatOrder);
   }
 
-  function updateStatus(auth, orderId, payload) {
+  async function updateStatus(auth, orderId, payload) {
     const { status: nextStatus } = updateOrderStatusSchema.parse(payload || {});
     const id = Number(orderId);
 
@@ -433,6 +530,20 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
 
     if (!ORDER_TRANSITIONS[order.status]?.includes(nextStatus)) {
       throw new ConflictError(`Cannot change an order from ${order.status} to ${nextStatus}.`);
+    }
+
+    let refundId = null;
+    if (nextStatus === 'cancelled' && order.paypal_order_id && order.status === 'paid') {
+      if (!config.paypalConfigured) {
+        throw new ConflictError('Paid PayPal orders cannot be cancelled without PayPal refund credentials configured.');
+      }
+      try {
+        const refund = await refundPayPalOrder(order.paypal_order_id, order.total);
+        refundId = refund?.id || null;
+      } catch (error) {
+        logger.warn('paypal_refund_failed', { orderId: order.id, error });
+        throw new BadGatewayError('Could not refund the PayPal payment. Order was not cancelled.');
+      }
     }
 
     const now = new Date().toISOString();
@@ -466,7 +577,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
       action: `order.${nextStatus}`,
       resourceType: 'order',
       resourceId: formatted.id,
-      metadata: { previousStatus: order.status, nextStatus, pickupCode: formatted.pickupCode }
+      metadata: { previousStatus: order.status, nextStatus, pickupCode: formatted.pickupCode, ...(refundId ? { refundId } : {}) }
     });
     webhooks.emit(auth.activeOrg.id, `order.${nextStatus}`, { order: formatted });
     return formatted;
@@ -575,17 +686,102 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
       LIMIT 30
     `).all(clientId);
 
-    return rows.map((row) => ({
-      ...formatOrder(row),
-      shop: row.shop_name || row.store_name || 'Local shop',
-      demo: !row.paypal_order_id
-    }));
+    return rows.map((row) => formatBuyerOrder(row));
+  }
+
+  function getOrderById(rawOrderId, { auth = null, rawClientId = '' } = {}) {
+    const orderId = Number(rawOrderId);
+    if (!Number.isInteger(orderId) || orderId < 1) {
+      throw new ValidationError('Valid order ID is required.');
+    }
+
+    const row = db.prepare(`
+      SELECT o.*, l.title AS listing_title, l.pickup_by, l.address,
+             COALESCE(org.name, u.name) AS shop_name, s.name AS store_name
+      FROM orders o
+      JOIN listings l ON l.id = o.listing_id
+      JOIN users u ON u.id = o.seller_id
+      LEFT JOIN organizations org ON org.id = o.organization_id
+      LEFT JOIN stores s ON s.id = o.store_id
+      WHERE o.id = ?
+    `).get(orderId);
+    if (!row) throw new NotFoundError('Order not found.');
+
+    const clientId = String(rawClientId || '').trim();
+    const isBuyerOwner = isValidClientId(clientId) && row.buyer_client_id && row.buyer_client_id === clientId;
+    const isOrgMember = Boolean(
+      auth?.activeOrg &&
+      auth.permissions?.has('orders:read') &&
+      Number(row.organization_id) === Number(auth.activeOrg.id) &&
+      (!auth.activeOrg.storeId || !row.store_id || Number(row.store_id) === Number(auth.activeOrg.storeId))
+    );
+
+    if (isOrgMember) return formatOrder(row);
+    if (isBuyerOwner) return formatBuyerOrder(row);
+    if (!auth && !isValidClientId(clientId)) {
+      throw new AuthenticationError('Authentication or valid X-Client-Id header is required.');
+    }
+    throw new ForbiddenError('You do not have access to this order.');
+  }
+
+  async function handlePayPalWebhook({ headers = {}, body = {} } = {}) {
+    if (!config.paypalConfigured || !config.paypalWebhookId) {
+      throw new AppError('PayPal webhook reconciliation is not configured.', 503, 'WEBHOOK_NOT_CONFIGURED');
+    }
+    const verified = await verifyPayPalWebhookSignature(headers, body);
+    if (!verified) {
+      throw new AuthenticationError('Invalid PayPal webhook signature.');
+    }
+
+    const eventType = String(body.event_type || '');
+    if (eventType !== 'PAYMENT.CAPTURE.COMPLETED') {
+      return { handled: false, eventType };
+    }
+
+    const resource = body.resource || {};
+    const paypalOrderId = resource?.supplementary_data?.related_ids?.order_id || null;
+    if (!paypalOrderId) {
+      return { handled: false, eventType, reason: 'missing_order_id' };
+    }
+
+    const order = db.prepare('SELECT * FROM orders WHERE paypal_order_id = ?').get(String(paypalOrderId));
+    if (!order) {
+      return { handled: false, eventType, reason: 'order_not_found' };
+    }
+
+    if (order.status === 'paid' || order.status === 'ready' || order.status === 'picked_up') {
+      return { handled: true, alreadyReconciled: true, orderId: order.id };
+    }
+
+    assertCapturedAmountMatches(resource, order);
+
+    const now = new Date().toISOString();
+    const changed = db.prepare("UPDATE orders SET status = 'paid', expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'created'")
+      .run(now, order.id);
+
+    if (changed.changes !== 1) {
+      return { handled: false, eventType, reason: 'status_not_created', status: order.status };
+    }
+
+    const finalOrder = formatOrder(joinedOrder(order.id));
+    metrics?.increment('ordersPaid');
+    audit.record({
+      organizationId: finalOrder.organizationId,
+      action: 'order.paid',
+      resourceType: 'order',
+      resourceId: finalOrder.id,
+      metadata: { paypalOrderId: order.paypal_order_id, total: finalOrder.total, source: 'paypal_webhook' }
+    });
+    webhooks.emit(finalOrder.organizationId, 'order.paid', { order: finalOrder });
+    return { handled: true, orderId: finalOrder.id, status: finalOrder.status };
   }
 
   return {
     createDirectOrder,
     initiateCheckout,
     captureCheckout,
+    handlePayPalWebhook,
+    getOrderById,
     listForBuyerClient,
     listForOrganization,
     updateStatus,

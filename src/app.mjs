@@ -167,6 +167,7 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
     });
   });
 
+  let retrySweepActive = false;
   const expiryInterval = setInterval(() => {
     try {
       const expired = orderService.expireStaleOrders();
@@ -176,13 +177,18 @@ export function createApp({ configOverrides = {}, skipSeed = false } = {}) {
     } catch (error) {
       logger.warn('order_expiry_sweep_failed', { error });
     }
-    webhookService.processPendingRetries().then((retried) => {
-      if (retried > 0) {
-        logger.info('retried_webhooks', { count: retried });
-      }
-    }).catch((error) => {
-      logger.warn('webhook_retry_sweep_failed', { error });
-    });
+    if (!retrySweepActive) {
+      retrySweepActive = true;
+      webhookService.processPendingRetries().then((retried) => {
+        if (retried > 0) {
+          logger.info('retried_webhooks', { count: retried });
+        }
+      }).catch((error) => {
+        logger.warn('webhook_retry_sweep_failed', { error });
+      }).finally(() => {
+        retrySweepActive = false;
+      });
+    }
   }, 60 * 1000);
   expiryInterval.unref?.();
 

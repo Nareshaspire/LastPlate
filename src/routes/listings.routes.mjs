@@ -1,16 +1,20 @@
 import { Router } from 'express';
+import { parsePagination } from '../lib/validators.mjs';
 
 export function createListingRoutes({ listingService, authMiddleware }) {
   const router = Router();
 
   router.get('/listings', (req, res, next) => {
     try {
+      const { limit, offset } = parsePagination(req.query, { defaultLimit: 50, maxLimit: 100 });
       const items = listingService.listPublic({
         category: req.query.category,
         dietary: req.query.dietary,
         q: req.query.q,
         organizationId: req.query.orgId,
-        storeId: req.query.storeId
+        storeId: req.query.storeId,
+        limit,
+        offset
       });
       res.json(items);
     } catch (error) {

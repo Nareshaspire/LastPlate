@@ -1,7 +1,16 @@
 import { hashToken } from '../lib/crypto.mjs';
 import { ConflictError } from '../lib/errors.mjs';
 
+function canonicalStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalStringify(item)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalStringify(value[k])}`).join(',')}}`;
+}
+
 export function createIdempotencyMiddleware({ db, ttlMs = 1000 * 60 * 60 * 24 }) {
+  const inFlight = new Map();
+
   return (req, res, next) => {
     const rawKey = req.headers['idempotency-key'];
     if (!rawKey || typeof rawKey !== 'string') return next();
@@ -10,7 +19,8 @@ export function createIdempotencyMiddleware({ db, ttlMs = 1000 * 60 * 60 * 24 })
     if (!key) return next();
 
     const path = `${req.baseUrl || ''}${req.path}`;
-    const requestHash = hashToken(JSON.stringify(req.body || {}));
+    const lockKey = `${key}|${req.method}|${path}`;
+    const requestHash = hashToken(canonicalStringify(req.body || {}));
     const now = Date.now();
 
     db.prepare('DELETE FROM idempotency_records WHERE expires_at <= ?').run(now);
@@ -28,6 +38,19 @@ export function createIdempotencyMiddleware({ db, ttlMs = 1000 * 60 * 60 * 24 })
       res.setHeader('Idempotency-Replayed', 'true');
       return res.status(existing.status_code).json(JSON.parse(existing.response_json));
     }
+
+    if (inFlight.has(lockKey)) {
+      const inflightHash = inFlight.get(lockKey);
+      if (inflightHash !== requestHash) {
+        return next(new ConflictError('Idempotency-Key already used with a different request payload.'));
+      }
+      return next(new ConflictError('A request with this Idempotency-Key is already in progress. Please retry shortly.'));
+    }
+
+    inFlight.set(lockKey, requestHash);
+    const releaseLock = () => inFlight.delete(lockKey);
+    res.once('finish', releaseLock);
+    res.once('close', releaseLock);
 
     const originalJson = res.json.bind(res);
     res.json = (payload) => {

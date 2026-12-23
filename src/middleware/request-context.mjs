@@ -22,7 +22,7 @@ export function createRequestContextMiddleware({ logger, metrics }) {
 
       res.on('finish', () => {
         const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
-        const routePattern = req.route?.path ? `${req.baseUrl || ''}${req.route.path}` : req.path;
+        const routePattern = req.route?.path ? `${req.baseUrl || ''}${req.route.path}` : 'unmatched';
         metrics.recordHttpRequest(req.method, routePattern, res.statusCode, durationMs);
 
         if (req.path.startsWith('/api/')) {

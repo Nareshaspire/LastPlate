@@ -23,7 +23,7 @@ export function saveBuyerPickup(order) {
 export async function syncBuyerPickups() {
   try {
     const { orders } = await api('/api/orders/mine');
-    if (Array.isArray(orders) && orders.length > 0) {
+    if (Array.isArray(orders)) {
       const normalized = orders.map((o) => ({
         id: o.id,
         pickupCode: o.pickupCode,
@@ -85,7 +85,9 @@ export async function saveFavoriteShopRemote(shopName, active) {
       const { shops } = await api(`/api/alerts?shop=${encodeURIComponent(shopName)}`, undefined, 'DELETE');
       if (Array.isArray(shops)) setFavoriteShops(shops);
     }
+    return { synced: true };
   } catch {
     // Offline fallback already persisted locally
+    return { synced: false };
   }
 }

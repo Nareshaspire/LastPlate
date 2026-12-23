@@ -3,7 +3,8 @@
   --cream: #f7f6f1;
   --paper: #fffefa;
   --ink: #19241f;
-  --muted: #727a72;
+  --muted: #545e51;
+  --muted-light: #596358;
   --green: #29503b;
   --green-hover: #1f3f2e;
   --green-2: #e2ecdb;
@@ -57,6 +58,80 @@
 
 .results-status-bar.hidden {
   display: none;
+}
+
+.offline-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: var(--max-width);
+  margin: 12px auto 0;
+  padding: 10px 16px;
+  background: #fdf3e7;
+  border: 1px solid #d8b282;
+  border-radius: var(--radius-sm);
+  color: #5c3b06;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.offline-banner.hidden {
+  display: none;
+}
+
+.offline-retry-btn {
+  border: 1px solid #8a5a10;
+  background: #fffefa;
+  color: #5c3b06;
+  border-radius: var(--radius-full);
+  padding: 5px 14px;
+  font: 700 12.5px var(--sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.offline-retry-btn:hover {
+  background: #f7e6ce;
+}
+
+.offline-retry-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.offline-pill {
+  display: inline-flex;
+  align-items: center;
+  background: #fdf3e7;
+  color: #5c3b06;
+  border: 1px solid #d8b282;
+  border-radius: var(--radius-full);
+  padding: 4px 10px;
+  font: 700 11.5px var(--sans);
+  box-shadow: var(--shadow-xs);
+}
+
+.dietary-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 12px 0 4px;
+}
+
+.dietary-checkbox-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 6px;
+}
+
+.dietary-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--ink);
+  cursor: pointer;
 }
 
 .results-reset-btn {
@@ -967,7 +1042,7 @@ main {
 .filter span {
   font-size: 12px;
   margin-left: 6px;
-  color: #72836b;
+  color: #545e51;
 }
 
 .filter.active span {
@@ -1107,7 +1182,7 @@ main {
 }
 
 .card-rating small {
-  color: #788474;
+  color: #545e51;
   font-weight: 500;
   font-size: 11.5px;
 }
@@ -1212,7 +1287,7 @@ main {
 .card-shop {
   font-size: 12px;
   font-weight: 700;
-  color: #727f6f;
+  color: #545e51;
   margin: 0;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -1247,7 +1322,7 @@ main {
 .price del {
   display: block;
   font-size: 13px;
-  color: #747c70;
+  color: #646d60;
   margin-top: 2px;
   font-weight: 500;
 }
@@ -1306,7 +1381,7 @@ main {
 
 .empty-state p {
   font-size: 15px;
-  color: #6b7768;
+  color: #545e51;
 }
 
 .hidden {
@@ -1662,7 +1737,7 @@ footer {
 
 .buy-original {
   font-size: 15px;
-  color: #9ea59a;
+  color: #646d60;
   margin-left: 8px;
   font-weight: 500;
 }
@@ -1815,7 +1890,7 @@ footer {
 
 .demo-note {
   text-align: center;
-  color: #727c6f;
+  color: #545e51;
   font-size: 12.5px;
   margin: 6px 0;
 }
@@ -1871,7 +1946,7 @@ footer {
 }
 
 .form-control::placeholder {
-  color: #919a8f;
+  color: #677063;
 }
 
 .form-grid {
@@ -2133,7 +2208,7 @@ footer {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: #6f7a6c;
+  color: #545e51;
 }
 
 .ticket-code-text {
@@ -2897,7 +2972,7 @@ footer {
 .map-popup-shop {
   font-size: 11px;
   font-weight: 700;
-  color: #727e6e;
+  color: #545e51;
   text-transform: uppercase;
 }
 
@@ -3326,7 +3401,7 @@ footer {
 }
 
 .ai-discovery input::placeholder {
-  color: #8c9789;
+  color: #677063;
 }
 
 .ai-discovery button {

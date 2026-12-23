@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { parsePagination } from '../lib/validators.mjs';
 
 export function createAdminRoutes({ analyticsService, auditService, authMiddleware }) {
   const router = Router();
@@ -12,9 +13,10 @@ export function createAdminRoutes({ analyticsService, auditService, authMiddlewa
     }
   });
 
-  router.get('/organizations', (_req, res, next) => {
+  router.get('/organizations', (req, res, next) => {
     try {
-      res.json({ organizations: analyticsService.listOrganizationsOverview() });
+      const { limit, offset } = parsePagination(req.query, { defaultLimit: 50, maxLimit: 100 });
+      res.json({ organizations: analyticsService.listOrganizationsOverview({ limit, offset }) });
     } catch (error) {
       next(error);
     }

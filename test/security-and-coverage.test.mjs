@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { createApp } from '../src/app.mjs';
 import { signWebhookPayload } from '../src/lib/crypto.mjs';
 import { createRateLimiter } from '../src/middleware/security.mjs';
+import { createIdempotencyMiddleware } from '../src/middleware/idempotency.mjs';
 
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const realFetch = globalThis.fetch;
@@ -750,6 +751,362 @@ test('Webhook deliveries API supports inspection, backoff scheduling, and manual
     await customLimiter(req, res, (e) => { second = e || 'ok'; });
     assert.equal(first, 'ok');
     assert.equal(second?.statusCode, 429);
+  } finally {
+    globalThis.fetch = realFetch;
+    await ctx.close();
+  }
+});
+
+test('Concept-design hardening: explicit dietary tags, no fake ratings, authorized GET /api/orders/:id, org-keyed follows, canonical co2KgPerMeal', async () => {
+  const ctx = await startTestApp();
+  try {
+    const { baseUrl, instance } = ctx;
+
+    // 1. Canonical CO2 factor exposed in /api/config
+    const cfg = await (await realFetch(`${baseUrl}/api/config`)).json();
+    assert.equal(typeof cfg.co2KgPerMeal, 'number');
+    assert.ok(cfg.co2KgPerMeal > 0);
+
+    // 2. Merchant signs up and creates two listings: one without dietary tags, one with explicit Vegan
+    const signup = await realFetch(`${baseUrl}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Honest Bakery', email: 'honest@example.com', password: 'Password123!' })
+    });
+    assert.equal(signup.status, 201);
+    const cookie = extractCookies(signup);
+    const { organization } = await signup.json();
+
+    const plainRes = await realFetch(`${baseUrl}/api/listings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        title: 'Closing Croissant Box',
+        description: 'Fresh assorted croissants packed before closing time.',
+        category: 'Bakery',
+        price: 7,
+        originalValue: 20,
+        quantity: 3,
+        pickupBy: 'Today, 7:00 pm',
+        address: '12 King Street West'
+      })
+    });
+    assert.equal(plainRes.status, 201);
+    const plain = (await plainRes.json()).listing;
+    assert.deepEqual(plain.dietary, []); // Never auto-labeled Halal or Vegetarian
+    assert.equal(plain.rating, null);    // No fabricated ratings
+    assert.equal(plain.reviews, null);
+    assert.equal(plain.distance, null);
+    assert.equal(plain.estimatedCo2Kg, cfg.co2KgPerMeal);
+
+    const veganRes = await realFetch(`${baseUrl}/api/listings`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        title: 'Plant-Based Harvest Bowl',
+        description: 'Roasted squash, quinoa, and herb tahini dressing.',
+        category: 'Market',
+        price: 8,
+        originalValue: 18,
+        quantity: 2,
+        pickupBy: 'Today, 7:00 pm',
+        address: '12 King Street West',
+        dietary: ['Vegan', 'Gluten-Free']
+      })
+    });
+    assert.equal(veganRes.status, 201);
+    const vegan = (await veganRes.json()).listing;
+    assert.deepEqual(vegan.dietary.sort(), ['Gluten-Free', 'Vegan']);
+
+    const halalList = await (await realFetch(`${baseUrl}/api/listings?dietary=Halal`)).json();
+    assert.ok(Array.isArray(halalList));
+    assert.ok(!halalList.some((item) => item.id === plain.id));
+
+    // 3. Direct order returns Location: /api/orders/:id which actually resolves with ownership checks
+    const clientA = 'lp_client_concept_aaa111';
+    const clientB = 'lp_client_concept_bbb222';
+    const orderRes = await realFetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Client-Id': clientA },
+      body: JSON.stringify({ listingId: plain.id, quantity: 1 })
+    });
+    assert.equal(orderRes.status, 201);
+    const loc = orderRes.headers.get('location');
+    assert.ok(loc && loc.startsWith('/api/orders/'));
+
+    assert.equal((await realFetch(`${baseUrl}${loc}`)).status, 401);
+    assert.equal((await realFetch(`${baseUrl}${loc}`, { headers: { 'X-Client-Id': clientB } })).status, 403);
+
+    const buyerRead = await realFetch(`${baseUrl}${loc}`, { headers: { 'X-Client-Id': clientA } });
+    assert.equal(buyerRead.status, 200);
+    const buyerOrder = (await buyerRead.json()).order;
+    assert.equal(buyerOrder.sellerId, undefined);
+    assert.equal(buyerOrder.organizationId, undefined);
+    assert.equal(buyerOrder.paypalOrderId, undefined);
+
+    const orgRead = await realFetch(`${baseUrl}${loc}`, { headers: { cookie } });
+    assert.equal(orgRead.status, 200);
+    const orgOrder = (await orgRead.json()).order;
+    assert.equal(orgOrder.organizationId, organization.id);
+
+    // 4. Follows stay intact when the organization is renamed (keyed by organization_id)
+    const subRes = await realFetch(`${baseUrl}/api/alerts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Client-Id': clientA },
+      body: JSON.stringify({ shop: 'Honest Bakery' })
+    });
+    assert.equal(subRes.status, 201);
+    instance.db.prepare('UPDATE organizations SET name = ? WHERE id = ?').run('Honest Hearth Bakery', organization.id);
+
+    const afterRename = await (await realFetch(`${baseUrl}/api/alerts`, { headers: { 'X-Client-Id': clientA } })).json();
+    assert.deepEqual(afterRename.shops, ['Honest Hearth Bakery']);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('JS semantics hardening: unmatched route metrics, prototype-key guards, canonical idempotency hash', async () => {
+  const { getPermissionsForRole } = await import('../src/lib/permissions.mjs');
+  const { createLogger } = await import('../src/lib/logger.mjs');
+  const { createMetrics } = await import('../src/lib/metrics.mjs');
+
+  assert.deepEqual(getPermissionsForRole('toString'), []);
+  assert.deepEqual(getPermissionsForRole('constructor'), []);
+
+  const logger = createLogger('constructor');
+  assert.doesNotThrow(() => logger.info('test_proto_guard'));
+
+  const m = createMetrics();
+  m.increment('toString');
+  m.recordHttpRequest('GET', 'route"with\nquote', 200, 12);
+  const prom = m.renderPrometheus();
+  assert.ok(prom.includes('route="route\\"with\\nquote"'));
+
+  const ctx = await startTestApp();
+  try {
+    const { baseUrl } = ctx;
+    // Unmatched paths must collapse to 'unmatched' instead of creating unbounded metric keys
+    await realFetch(`${baseUrl}/api/does-not-exist-alpha-1`);
+    await realFetch(`${baseUrl}/api/does-not-exist-beta-2`);
+    const snap = ctx.instance.metrics.getSnapshot();
+    const unmatchedKeys = Object.keys(snap.httpByRoute).filter((k) => k.includes('does-not-exist'));
+    assert.deepEqual(unmatchedKeys, []);
+    assert.ok((snap.httpByRoute['GET|unmatched|4xx'] || 0) >= 2);
+
+    // Reordered JSON keys with the same Idempotency-Key must replay, not 409 Conflict
+    const listings = await (await realFetch(`${baseUrl}/api/listings`)).json();
+    const target = listings.find((l) => l.quantity >= 1);
+    const key = `idem-canon-${Date.now()}`;
+    const r1 = await realFetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'Idempotency-Key': key },
+      body: `{"listingId":${target.id},"quantity":1}`
+    });
+    const r2 = await realFetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'Idempotency-Key': key },
+      body: `{"quantity":1,"listingId":${target.id}}`
+    });
+    assert.equal(r1.status, 201);
+    assert.equal(r2.status, 201);
+    assert.equal(r2.headers.get('idempotency-replayed'), 'true');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Ajax & timeout hardening: api() aborts stalled response body; retry /capture does not double-reserve', async () => {
+  const { api: clientApi } = await import('../public/js/utils.js');
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (_url, init) => {
+      const stream = new ReadableStream({
+        start(controller) {
+          init?.signal?.addEventListener('abort', () => {
+            controller.error(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+          });
+        }
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      });
+    };
+    await assert.rejects(
+      () => clientApi('/api/stalled', undefined, 'GET', {}, { timeoutMs: 80 }),
+      /timed out/i
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  const ctx = await startTestApp();
+  try {
+    const { baseUrl } = ctx;
+    const listings = await (await realFetch(`${baseUrl}/api/listings`)).json();
+    const target = listings.find((l) => l.quantity >= 2);
+    const startQty = target.quantity;
+    const createKey = `retry-flow-${Date.now()}`;
+
+    const createRes = await realFetch(`${baseUrl}/api/orders/create`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'Idempotency-Key': createKey },
+      body: JSON.stringify({ listingId: target.id, quantity: 1 })
+    });
+    assert.equal(createRes.status, 200);
+    const created = await createRes.json();
+
+    const cap1 = await realFetch(`${baseUrl}/api/orders/capture`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'Idempotency-Key': `${createKey}:capture` },
+      body: JSON.stringify({ orderId: created.id, checkoutToken: created.checkoutToken })
+    });
+    assert.equal(cap1.status, 200);
+
+    const cap2 = await realFetch(`${baseUrl}/api/orders/capture`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'Idempotency-Key': `${createKey}:capture` },
+      body: JSON.stringify({ orderId: created.id, checkoutToken: created.checkoutToken })
+    });
+    assert.equal(cap2.status, 200);
+    assert.equal(cap2.headers.get('idempotency-replayed'), 'true');
+
+    const after = await (await realFetch(`${baseUrl}/api/listings/${target.id}`)).json();
+    assert.equal(after.listing.quantity, startQty - 1);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Payment integrity, webhook reconciliation, refund-on-cancel, in-flight idempotency lock, and pagination bounds', async () => {
+  const ctx = await startTestApp({
+    PAYPAL_CLIENT_ID: 'mock-pp-id',
+    PAYPAL_CLIENT_SECRET: 'mock-pp-secret',
+    PAYPAL_WEBHOOK_ID: 'mock-wh-id',
+    CURRENCY: 'CAD'
+  });
+  try {
+    const { baseUrl, instance } = ctx;
+    const listings = await (await realFetch(`${baseUrl}/api/listings`)).json();
+    const target = listings.find((l) => l.quantity >= 2);
+    const startQty = target.quantity;
+
+    // 1. Captured amount mismatch -> 409, order stays 'created'
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes('/v1/oauth2/token')) {
+        return new Response(JSON.stringify({ access_token: 'mock-tok' }), { status: 200 });
+      }
+      if (s.endsWith('/v2/checkout/orders')) {
+        return new Response(JSON.stringify({ id: 'PP-MISMATCH-1' }), { status: 201 });
+      }
+      if (s.includes('/PP-MISMATCH-1/capture')) {
+        return new Response(JSON.stringify({
+          status: 'COMPLETED',
+          purchase_units: [{ payments: { captures: [{ id: 'CAP-1', amount: { currency_code: 'CAD', value: '0.01' } }] } }]
+        }), { status: 200 });
+      }
+      return realFetch(url, init);
+    };
+
+    const createRes = await realFetch(`${baseUrl}/api/orders/create`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ listingId: target.id, quantity: 1 })
+    });
+    assert.equal(createRes.status, 200);
+    const created = await createRes.json();
+
+    const mismatchRes = await realFetch(`${baseUrl}/api/orders/capture`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ orderId: created.id, checkoutToken: created.checkoutToken })
+    });
+    assert.equal(mismatchRes.status, 409);
+    assert.equal(instance.db.prepare('SELECT status FROM orders WHERE paypal_order_id = ?').get('PP-MISMATCH-1').status, 'created');
+
+    // 2. PayPal webhook verifies signature and reconciles 'created' -> 'paid' idempotently
+    let refundCalled = false;
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes('/v1/oauth2/token')) {
+        return new Response(JSON.stringify({ access_token: 'mock-tok' }), { status: 200 });
+      }
+      if (s.includes('/v1/notifications/verify-webhook-signature')) {
+        return new Response(JSON.stringify({ verification_status: 'SUCCESS' }), { status: 200 });
+      }
+      if (s.endsWith('/v2/checkout/orders/PP-MISMATCH-1')) {
+        return new Response(JSON.stringify({
+          purchase_units: [{ payments: { captures: [{ id: 'CAP-REFUND-1', amount: { currency_code: 'CAD', value: Number(target.price).toFixed(2) } }] } }]
+        }), { status: 200 });
+      }
+      if (s.includes('/v2/payments/captures/CAP-REFUND-1/refund')) {
+        refundCalled = true;
+        return new Response(JSON.stringify({ id: 'REF-1', status: 'COMPLETED' }), { status: 201 });
+      }
+      return realFetch(url, init);
+    };
+
+    const whRes = await realFetch(`${baseUrl}/api/payments/webhook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        event_type: 'PAYMENT.CAPTURE.COMPLETED',
+        resource: {
+          id: 'CAP-REFUND-1',
+          amount: { currency_code: 'CAD', value: Number(target.price).toFixed(2) },
+          supplementary_data: { related_ids: { order_id: 'PP-MISMATCH-1' } }
+        }
+      })
+    });
+    assert.equal(whRes.status, 200);
+    assert.equal((await whRes.json()).status, 'paid');
+
+    // 3. Merchant cancelling a paid PayPal order triggers refund before restoring stock
+    const loginRes = await realFetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'shop@morrowandrye.com', password: 'password123' })
+    });
+    const cookie = extractCookies(loginRes);
+    const paidRow = instance.db.prepare('SELECT id FROM orders WHERE paypal_order_id = ?').get('PP-MISMATCH-1');
+    const cancelRes = await realFetch(`${baseUrl}/api/orders/${paidRow.id}/status`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ status: 'cancelled' })
+    });
+    assert.equal(cancelRes.status, 200);
+    assert.equal(refundCalled, true);
+    const restored = await (await realFetch(`${baseUrl}/api/listings/${target.id}`)).json();
+    assert.equal(restored.listing.quantity, startQty);
+
+    // 4. In-flight Idempotency-Key lock rejects simultaneous duplicate requests
+    const idemMw = createIdempotencyMiddleware({ db: instance.db });
+    const reqBase = { headers: { 'idempotency-key': 'inflight-test-1' }, method: 'POST', baseUrl: '/api', path: '/orders', body: { listingId: 1, quantity: 1 } };
+    const mkRes = () => {
+      const listeners = {};
+      return {
+        statusCode: 200,
+        setHeader() {},
+        once(evt, fn) { listeners[evt] = fn; },
+        status(code) { this.statusCode = code; return this; },
+        json(p) { this.payload = p; listeners.finish?.(); return this; },
+        emitClose() { listeners.close?.(); }
+      };
+    };
+    const rA = mkRes();
+    const rB = mkRes();
+    let errB = null;
+    idemMw(reqBase, rA, () => {});
+    idemMw(reqBase, rB, (e) => { errB = e; });
+    assert.equal(errB?.statusCode, 409);
+    rA.emitClose();
+
+    // 5. Pagination bounds check
+    const paged = await realFetch(`${baseUrl}/api/listings?limit=2&offset=0`);
+    assert.equal(paged.status, 200);
+    assert.ok((await paged.json()).length <= 2);
+    assert.equal((await realFetch(`${baseUrl}/api/listings?limit=999`)).status, 400);
   } finally {
     globalThis.fetch = realFetch;
     await ctx.close();

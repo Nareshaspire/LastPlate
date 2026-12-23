@@ -14,7 +14,11 @@ export function loadStylesheet(href, integrity) {
       link.crossOrigin = 'anonymous';
     }
     link.onload = () => resolve();
-    link.onerror = () => reject(new Error(`Failed to load stylesheet: ${href}`));
+    link.onerror = () => {
+      link.remove();
+      loadedStyles.delete(href);
+      reject(new Error(`Failed to load stylesheet: ${href}`));
+    };
     document.head.append(link);
   });
   loadedStyles.set(href, promise);
@@ -34,7 +38,11 @@ export function loadScript(src, integrity) {
       script.crossOrigin = 'anonymous';
     }
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error(`Failed to load script: ${src}`));
+    script.onerror = () => {
+      script.remove();
+      loadedScripts.delete(src);
+      reject(new Error(`Failed to load script: ${src}`));
+    };
     document.head.append(script);
   });
   loadedScripts.set(src, promise);

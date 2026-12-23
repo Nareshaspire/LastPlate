@@ -9,6 +9,7 @@ export function createHealthRoutes({ db, config, metrics, authMiddleware }) {
       paypalConfigured: config.paypalConfigured,
       paypalClientId: config.paypalConfigured ? config.paypalClientId : '',
       currency: config.currency,
+      co2KgPerMeal: config.co2KgPerMeal ?? 2.45,
       aiConfigured: config.aiConfigured,
       environment: config.nodeEnv
     });

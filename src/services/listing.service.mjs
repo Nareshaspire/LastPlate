@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { ForbiddenError, NotFoundError } from '../lib/errors.mjs';
 
+export const ALLOWED_DIETARY_TAGS = ['Vegan', 'Vegetarian', 'Gluten-Free', 'Halal'];
+export const CO2_KG_PER_MEAL = 2.45;
+
 export const createListingSchema = z.object({
   title: z.string().trim().min(2).max(100),
   description: z.string().trim().min(10).max(500),
@@ -12,6 +15,7 @@ export const createListingSchema = z.object({
   address: z.string().trim().min(3).max(200),
   image: z.string().trim().max(8).default('🥖'),
   tags: z.array(z.string().trim().max(24)).max(4).default([]),
+  dietary: z.array(z.enum(ALLOWED_DIETARY_TAGS)).max(4).default([]),
   ingredients: z.string().trim().max(250).default('Ask the shop directly about ingredients and allergens.'),
   storeId: z.coerce.number().int().min(1).optional()
 });
@@ -27,6 +31,7 @@ export const updateListingSchema = z.object({
   address: z.string().trim().min(3).max(200).optional(),
   image: z.string().trim().max(8).optional(),
   tags: z.array(z.string().trim().max(24)).max(4).optional(),
+  dietary: z.array(z.enum(ALLOWED_DIETARY_TAGS)).max(4).optional(),
   ingredients: z.string().trim().max(250).optional(),
   status: z.enum(['active', 'inactive']).optional(),
   storeId: z.coerce.number().int().min(1).optional()
@@ -69,15 +74,6 @@ function getListingPhoto(row) {
   return 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=720&q=80';
 }
 
-function getListingDistance(row) {
-  const addr = String(row.address || row.store_address || '').toLowerCase();
-  if (addr.includes('king')) return '0.3 km · 4 min walk';
-  if (addr.includes('spadina')) return '0.6 km · 8 min walk';
-  if (addr.includes('elm')) return '0.8 km · 11 min walk';
-  if (addr.includes('queens quay')) return '1.2 km · 16 min walk';
-  return '0.5 km · 7 min walk';
-}
-
 function getListingCoords(row) {
   if (Number.isFinite(Number(row.store_lat)) && Number.isFinite(Number(row.store_lng)) && row.store_lat !== null) {
     return { lat: Number(row.store_lat), lng: Number(row.store_lng) };
@@ -99,32 +95,21 @@ function getListingCoords(row) {
   return offsets[idNum % offsets.length];
 }
 
-function getDietaryTags(row) {
-  const text = `${row.title || ''} ${row.description || ''} ${row.tags || ''} ${row.ingredients || ''}`.toLowerCase();
-  const dietary = [];
-  if (text.includes('vegan') || text.includes('plant')) dietary.push('Vegan');
-  if (
-    text.includes('veggie') || text.includes('vegetarian') || text.includes('sourdough') ||
-    text.includes('croissant') || text.includes('bun') || text.includes('scone') ||
-    text.includes('bread') || text.includes('bakery')
-  ) {
-    dietary.push('Vegetarian');
+function parseDietaryTags(raw) {
+  if (!raw) return [];
+  let list = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      return [];
+    }
   }
-  if (text.includes('gluten-free') || text.includes('gluten free') || text.includes('oat') || text.includes('flourless')) {
-    dietary.push('Gluten-Free');
-  }
-  if (text.includes('halal') || (!text.includes('pork') && !text.includes('bacon') && !text.includes('gelatin') && !text.includes('wine'))) {
-    dietary.push('Halal');
-  }
-  return [...new Set(dietary)];
-}
-
-function getListingSocial(row) {
-  const seed = (Number(row.id) || 1) * 7;
-  const rating = (4.8 + ((seed % 3) * 0.1)).toFixed(1);
-  const reviews = 28 + (seed % 64);
-  const co2 = (1.8 + ((seed % 12) * 0.1)).toFixed(1);
-  return { rating, reviews, co2: `${co2} kg` };
+  const allowed = new Set(ALLOWED_DIETARY_TAGS);
+  return [...new Set(list.map(String).filter((tag) => allowed.has(tag)))];
 }
 
 export function serializeListing(row) {
@@ -133,9 +118,9 @@ export function serializeListing(row) {
   const discountPercent = (originalValue > price && originalValue > 0)
     ? Math.round(((originalValue - price) / originalValue) * 100)
     : 0;
-  const social = getListingSocial(row);
   const coords = getListingCoords(row);
-  const dietary = getDietaryTags(row);
+  // Only expose merchant-declared dietary tags; never infer Halal/Vegetarian/Vegan from keywords.
+  const dietary = parseDietaryTags(row.dietary_tags ?? row.dietary);
 
   return {
     id: row.id,
@@ -153,15 +138,16 @@ export function serializeListing(row) {
     discountPercent,
     pickupBy: row.pickup_by || row.pickupBy || 'Today, 7:00 pm',
     address: row.address || row.store_address || '',
-    distance: getListingDistance(row),
+    distance: null,
     lat: coords.lat,
     lng: coords.lng,
     dietary,
     image: row.image || '🥖',
     imageUrl: getListingPhoto(row),
-    rating: social.rating,
-    reviews: social.reviews,
-    co2Saved: social.co2,
+    rating: null,
+    reviews: null,
+    estimatedCo2Kg: CO2_KG_PER_MEAL,
+    co2Saved: `${CO2_KG_PER_MEAL} kg`,
     tags: parseTags(row.tags),
     ingredients: row.ingredients || 'Ask the shop directly about ingredients and allergens.',
     active: row.status === 'active',
@@ -186,7 +172,7 @@ const BASE_LISTING_SELECT = `
 `;
 
 export function createListingService({ db, audit, webhooks }) {
-  function listPublic({ category, dietary, q, organizationId, storeId } = {}) {
+  function listPublic({ category, dietary, q, organizationId, storeId, limit = 50, offset = 0 } = {}) {
     const conditions = ["l.status = 'active'", 'l.quantity > 0'];
     const params = [];
 
@@ -218,7 +204,7 @@ export function createListingService({ db, audit, webhooks }) {
     if (dietary && dietary !== 'all') {
       items = items.filter((item) => item.dietary.includes(dietary));
     }
-    return items;
+    return items.slice(offset, offset + limit);
   }
 
   function getById(id) {
@@ -257,8 +243,8 @@ export function createListingService({ db, audit, webhooks }) {
     const res = db.prepare(`
       INSERT INTO listings (
         seller_id, organization_id, store_id, title, description, category,
-        price, original_value, quantity, pickup_by, address, image, tags, ingredients, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+        price, original_value, quantity, pickup_by, address, image, tags, dietary_tags, ingredients, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
     `).run(
       sellerId,
       orgId,
@@ -273,6 +259,7 @@ export function createListingService({ db, audit, webhooks }) {
       data.address,
       data.image,
       JSON.stringify(data.tags),
+      JSON.stringify([...new Set(data.dietary || [])]),
       data.ingredients,
       now,
       now
@@ -320,6 +307,7 @@ export function createListingService({ db, audit, webhooks }) {
     if (data.address !== undefined) patch.address = data.address;
     if (data.image !== undefined) patch.image = data.image;
     if (data.tags !== undefined) patch.tags = JSON.stringify(data.tags);
+    if (data.dietary !== undefined) patch.dietary_tags = JSON.stringify([...new Set(data.dietary)]);
     if (data.ingredients !== undefined) patch.ingredients = data.ingredients;
     if (data.status !== undefined) patch.status = data.status;
     if (data.storeId !== undefined) {

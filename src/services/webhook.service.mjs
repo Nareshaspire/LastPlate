@@ -22,9 +22,13 @@ function formatDelivery(row) {
 
 export function createWebhookService({ db, config = {}, logger, metrics }) {
   const isProduction = Boolean(config.isProduction);
-  const encryptionKeys = config.webhookEncryptionKeys?.length
+  const configuredKeys = config.webhookEncryptionKeys?.length
     ? config.webhookEncryptionKeys
-    : (config.sessionSecrets?.length ? config.sessionSecrets : ['webhook-v1:lastplate-dev-session-secret-change-me']);
+    : (config.sessionSecrets?.length ? config.sessionSecrets : null);
+  if (isProduction && !configuredKeys) {
+    throw new Error('Webhook encryption key or session secret must be configured in production.');
+  }
+  const encryptionKeys = configuredKeys || ['webhook-v1:lastplate-dev-session-secret-change-me'];
 
   function computeNextRetry(attempt) {
     if (attempt >= MAX_ATTEMPTS) return { status: 'dead', nextRetryAt: null };

@@ -14,10 +14,13 @@ export const updateOrderStatusSchema = z.object({
 });
 
 const ORDER_TRANSITIONS = {
-  created: ['cancelled', 'expired'],
+  created: ['capturing', 'cancelled', 'expired'],
+  capturing: ['paid', 'created', 'manual_review', 'cancelled'],
   reserved: ['ready', 'picked_up', 'cancelled'],
-  paid: ['ready', 'picked_up', 'cancelled'],
+  paid: ['ready', 'picked_up', 'refund_pending', 'cancelled'],
+  refund_pending: ['cancelled', 'paid'],
   ready: ['picked_up', 'cancelled'],
+  manual_review: ['cancelled'],
   picked_up: [],
   cancelled: [],
   expired: []
@@ -91,13 +94,14 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     return data.access_token;
   }
 
-  async function createPayPalOrder(order) {
+  async function createPayPalOrder(order, requestId = null) {
     const token = await paypalToken();
     const response = await fetch(`${paypalBaseUrl}/v2/checkout/orders`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${token}`,
-        'content-type': 'application/json'
+        'content-type': 'application/json',
+        'PayPal-Request-Id': requestId || `lp-create-${order.id}`
       },
       body: JSON.stringify({
         intent: 'CAPTURE',
@@ -105,7 +109,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
           reference_id: String(order.listingId),
           description: String(order.title).slice(0, 127),
           amount: { currency_code: config.currency, value: order.total.toFixed(2) },
-          custom_id: `${order.listingId}:${order.quantity}`
+          custom_id: String(order.id)
         }]
       })
     });
@@ -116,13 +120,14 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     return data;
   }
 
-  async function capturePayPalOrder(paypalOrderId) {
+  async function capturePayPalOrder(paypalOrderId, requestId = null) {
     const token = await paypalToken();
     const response = await fetch(`${paypalBaseUrl}/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}/capture`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${token}`,
-        'content-type': 'application/json'
+        'content-type': 'application/json',
+        'PayPal-Request-Id': requestId || `lp-capture-${paypalOrderId}`
       }
     });
     const data = await response.json();
@@ -153,7 +158,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     }
   }
 
-  async function refundPayPalOrder(paypalOrderId, orderTotal) {
+  async function refundPayPalOrder(paypalOrderId, orderTotal, requestId = null) {
     const token = await paypalToken();
     const lookupRes = await fetch(`${paypalBaseUrl}/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}`, {
       headers: { authorization: `Bearer ${token}` }
@@ -170,7 +175,8 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
       method: 'POST',
       headers: {
         authorization: `Bearer ${token}`,
-        'content-type': 'application/json'
+        'content-type': 'application/json',
+        'PayPal-Request-Id': requestId || `lp-refund-${paypalOrderId}`
       },
       body: JSON.stringify({
         amount: { currency_code: config.currency, value: Number(orderTotal).toFixed(2) }
@@ -417,24 +423,77 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     }
 
     if (order.paypal_order_id) {
+      // Lock order into 'capturing' so the TTL expiry sweep cannot restore stock mid-capture.
+      const lockTime = new Date().toISOString();
+      const locked = db.prepare("UPDATE orders SET status = 'capturing', updated_at = ? WHERE id = ? AND status = 'created'")
+        .run(lockTime, order.id);
+
+      if (locked.changes !== 1) {
+        const current = joinedOrder(order.id);
+        if (current && ['paid', 'ready', 'picked_up'].includes(current.status)) {
+          const formattedCurrent = formatOrder(current);
+          return {
+            status: 'COMPLETED',
+            demo: false,
+            pickupCode: formattedCurrent.pickupCode,
+            listing: formattedCurrent.title,
+            order: formattedCurrent
+          };
+        }
+        if (current?.status === 'capturing') {
+          throw new ConflictError('Payment capture is already in progress. Please wait a moment.');
+        }
+        throw new ConflictError('Order is no longer active or has already been captured.');
+      }
+
       let captured;
       try {
-        captured = await capturePayPalOrder(order.paypal_order_id);
+        captured = await capturePayPalOrder(order.paypal_order_id, `lp-capture-${order.id}`);
       } catch (error) {
+        db.prepare("UPDATE orders SET status = 'created', updated_at = ? WHERE id = ? AND status = 'capturing'")
+          .run(new Date().toISOString(), order.id);
         logger.warn('paypal_capture_failed', { orderId: order.id, error });
         throw new BadGatewayError('Could not complete PayPal payment capture.');
       }
 
       if (captured.status !== 'COMPLETED') {
+        db.prepare("UPDATE orders SET status = 'created', updated_at = ? WHERE id = ? AND status = 'capturing'")
+          .run(new Date().toISOString(), order.id);
         throw new ConflictError('PayPal has not completed this payment.');
       }
-      assertCapturedAmountMatches(extractPayPalCapture(captured), order);
+
+      try {
+        assertCapturedAmountMatches(extractPayPalCapture(captured), order);
+      } catch (mismatchError) {
+        // Never leave settled funds in 'created' where TTL would restore stock; flag for manual review/refund.
+        db.prepare("UPDATE orders SET status = 'manual_review', expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'capturing'")
+          .run(new Date().toISOString(), order.id);
+        audit.record({
+          organizationId: order.organization_id,
+          action: 'order.amount_mismatch',
+          resourceType: 'order',
+          resourceId: order.id,
+          metadata: { paypalOrderId: order.paypal_order_id, error: mismatchError.message }
+        });
+        throw mismatchError;
+      }
 
       const now = new Date().toISOString();
-      const changed = db.prepare("UPDATE orders SET status = 'paid', expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'created'")
+      const changed = db.prepare("UPDATE orders SET status = 'paid', expires_at = NULL, updated_at = ? WHERE id = ? AND status IN ('created', 'capturing')")
         .run(now, order.id);
 
       if (changed.changes !== 1) {
+        const current = joinedOrder(order.id);
+        if (current && ['paid', 'ready', 'picked_up'].includes(current.status)) {
+          const formattedCurrent = formatOrder(current);
+          return {
+            status: 'COMPLETED',
+            demo: false,
+            pickupCode: formattedCurrent.pickupCode,
+            listing: formattedCurrent.title,
+            order: formattedCurrent
+          };
+        }
         throw new ConflictError('Order is no longer active or has already been captured.');
       }
 
@@ -533,19 +592,31 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     }
 
     let refundId = null;
+    let lockedForRefund = false;
+    const lockNow = new Date().toISOString();
     if (nextStatus === 'cancelled' && order.paypal_order_id && order.status === 'paid') {
       if (!config.paypalConfigured) {
         throw new ConflictError('Paid PayPal orders cannot be cancelled without PayPal refund credentials configured.');
       }
+      // Lock order into 'refund_pending' BEFORE calling PayPal so counter verification cannot race and hand over food.
+      const refundLock = db.prepare("UPDATE orders SET status = 'refund_pending', updated_at = ? WHERE id = ? AND status = 'paid'")
+        .run(lockNow, order.id);
+      if (refundLock.changes !== 1) {
+        throw new ConflictError('Order status changed. Refresh and try again.');
+      }
+      lockedForRefund = true;
       try {
-        const refund = await refundPayPalOrder(order.paypal_order_id, order.total);
+        const refund = await refundPayPalOrder(order.paypal_order_id, order.total, `lp-refund-${order.id}`);
         refundId = refund?.id || null;
       } catch (error) {
+        db.prepare("UPDATE orders SET status = 'paid', updated_at = ? WHERE id = ? AND status = 'refund_pending'")
+          .run(new Date().toISOString(), order.id);
         logger.warn('paypal_refund_failed', { orderId: order.id, error });
         throw new BadGatewayError('Could not refund the PayPal payment. Order was not cancelled.');
       }
     }
 
+    const expectedCurrentStatus = lockedForRefund ? 'refund_pending' : order.status;
     const now = new Date().toISOString();
     const updated = db.transaction(() => {
       const verifiedBy = nextStatus === 'picked_up' ? auth.user.id : order.verified_by_user_id;
@@ -554,7 +625,7 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
         UPDATE orders
         SET status = ?, verified_by_user_id = ?, verified_at = ?, updated_at = ?
         WHERE id = ? AND status = ?
-      `).run(nextStatus, verifiedBy, verifiedAt, now, order.id, order.status);
+      `).run(nextStatus, verifiedBy, verifiedAt, now, order.id, expectedCurrentStatus);
 
       if (changed.changes !== 1) return null;
       if (nextStatus === 'cancelled') {
@@ -740,13 +811,19 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
 
     const resource = body.resource || {};
     const paypalOrderId = resource?.supplementary_data?.related_ids?.order_id || null;
-    if (!paypalOrderId) {
-      return { handled: false, eventType, reason: 'missing_order_id' };
-    }
+    const customOrderId = Number.isInteger(Number(resource?.custom_id)) && Number(resource.custom_id) >= 1
+      ? Number(resource.custom_id)
+      : null;
 
-    const order = db.prepare('SELECT * FROM orders WHERE paypal_order_id = ?').get(String(paypalOrderId));
+    let order = paypalOrderId
+      ? db.prepare('SELECT * FROM orders WHERE paypal_order_id = ?').get(String(paypalOrderId))
+      : null;
+    if (!order && customOrderId) {
+      // Crash-recovery path: PayPal returned order ID externally before local UPDATE wrote paypal_order_id.
+      order = db.prepare('SELECT * FROM orders WHERE id = ? AND paypal_order_id IS NULL').get(customOrderId);
+    }
     if (!order) {
-      return { handled: false, eventType, reason: 'order_not_found' };
+      return { handled: false, eventType, reason: paypalOrderId || customOrderId ? 'order_not_found' : 'missing_order_id' };
     }
 
     if (order.status === 'paid' || order.status === 'ready' || order.status === 'picked_up') {
@@ -756,8 +833,12 @@ export function createOrderService({ db, config, audit, webhooks, logger, metric
     assertCapturedAmountMatches(resource, order);
 
     const now = new Date().toISOString();
-    const changed = db.prepare("UPDATE orders SET status = 'paid', expires_at = NULL, updated_at = ? WHERE id = ? AND status = 'created'")
-      .run(now, order.id);
+    const resolvedPaypalId = order.paypal_order_id || (paypalOrderId ? String(paypalOrderId) : null);
+    const changed = db.prepare(`
+      UPDATE orders
+      SET status = 'paid', paypal_order_id = COALESCE(paypal_order_id, ?), expires_at = NULL, updated_at = ?
+      WHERE id = ? AND status IN ('created', 'capturing')
+    `).run(resolvedPaypalId, now, order.id);
 
     if (changed.changes !== 1) {
       return { handled: false, eventType, reason: 'status_not_created', status: order.status };

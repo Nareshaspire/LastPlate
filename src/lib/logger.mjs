@@ -22,7 +22,13 @@ const REDACTED_KEYS = new Set([
   'token',
   'paypal_client_secret',
   'openai_api_key',
-  'cookie'
+  'cookie',
+  'checkouttoken',
+  'checkout_token',
+  'signingsecret',
+  'signing_secret',
+  'x-client-id',
+  'x_client_id'
 ]);
 
 function sanitize(value, depth = 0) {

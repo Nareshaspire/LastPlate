@@ -30,4 +30,8 @@ services:
         sync: false
       - key: PAYPAL_CLIENT_SECRET
         sync: false
+      - key: PAYPAL_WEBHOOK_ID
+        sync: false
+      - key: WEBHOOK_ENCRYPTION_KEY
+        sync: false
 

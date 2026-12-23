@@ -1023,7 +1023,10 @@ test('Payment integrity, webhook reconciliation, refund-on-cancel, in-flight ide
       body: JSON.stringify({ orderId: created.id, checkoutToken: created.checkoutToken })
     });
     assert.equal(mismatchRes.status, 409);
-    assert.equal(instance.db.prepare('SELECT status FROM orders WHERE paypal_order_id = ?').get('PP-MISMATCH-1').status, 'created');
+    // Counterexample #3 hardening: post-capture amount mismatch transitions to 'manual_review' (not 'created') so TTL cannot restore stock.
+    assert.equal(instance.db.prepare('SELECT status FROM orders WHERE paypal_order_id = ?').get('PP-MISMATCH-1').status, 'manual_review');
+    // Reset to 'created' for step 2's webhook reconciliation check
+    instance.db.prepare("UPDATE orders SET status = 'created' WHERE paypal_order_id = ?").run('PP-MISMATCH-1');
 
     // 2. PayPal webhook verifies signature and reconciles 'created' -> 'paid' idempotently
     let refundCalled = false;
@@ -1107,6 +1110,417 @@ test('Payment integrity, webhook reconciliation, refund-on-cancel, in-flight ide
     assert.equal(paged.status, 200);
     assert.ok((await paged.json()).length <= 2);
     assert.equal((await realFetch(`${baseUrl}/api/listings?limit=999`)).status, 400);
+  } finally {
+    globalThis.fetch = realFetch;
+    await ctx.close();
+  }
+});
+
+test('Defense-in-depth regressions: logger redaction, prod webhook fail-safe, image_url scheme allowlist, CSV formula escaping', async () => {
+  const { createLogger } = await import('../src/lib/logger.mjs');
+  const { createWebhookService } = await import('../src/services/webhook.service.mjs');
+  const { serializeListing } = await import('../src/services/listing.service.mjs');
+
+  // 1. Logger redacts bearer/signing/client tokens
+  const captured = [];
+  const origLog = console.log;
+  console.log = (line) => captured.push(String(line));
+  try {
+    createLogger('info').info('token_check', {
+      checkoutToken: 'tok_secret_123',
+      signingSecret: 'whsec_secret_456',
+      'x-client-id': 'lp_client_secret_789'
+    });
+  } finally {
+    console.log = origLog;
+  }
+  const parsedLog = JSON.parse(captured[0]);
+  assert.equal(parsedLog.checkoutToken, '[REDACTED]');
+  assert.equal(parsedLog.signingSecret, '[REDACTED]');
+  assert.equal(parsedLog['x-client-id'], '[REDACTED]');
+
+  // 2. Webhook service fails closed in production without encryption keys
+  assert.throws(
+    () => createWebhookService({
+      db: {},
+      config: { isProduction: true, webhookEncryptionKeys: [], sessionSecrets: [] }
+    }),
+    /must be configured in production/i
+  );
+
+  // 3. image_url scheme allowlist rejects javascript:, data:, http:, and protocol-relative //
+  const unsafeJs = serializeListing({ id: 1, title: 'Loaf', price: 5, image_url: 'javascript:alert(1)' });
+  const unsafeHttp = serializeListing({ id: 2, title: 'Loaf', price: 5, image_url: 'http://evil.example/x.png' });
+  const unsafeProtoRel = serializeListing({ id: 3, title: 'Loaf', price: 5, image_url: '//evil.example/x.png' });
+  const safeHttps = serializeListing({ id: 4, title: 'Loaf', price: 5, image_url: 'https://images.unsplash.com/photo-1509440159596-0249088772ff' });
+  const safeLocal = serializeListing({ id: 5, title: 'Loaf', price: 5, image_url: '/images/logo.webp' });
+
+  assert.ok(unsafeJs.imageUrl.startsWith('https://images.unsplash.com/'));
+  assert.ok(unsafeHttp.imageUrl.startsWith('https://images.unsplash.com/'));
+  assert.ok(unsafeProtoRel.imageUrl.startsWith('https://images.unsplash.com/'));
+  assert.equal(safeHttps.imageUrl, 'https://images.unsplash.com/photo-1509440159596-0249088772ff');
+  assert.equal(safeLocal.imageUrl, '/images/logo.webp');
+
+  // 4. CSV export neutralizes formula injection and keeps safe filename
+  const ctx = await startTestApp();
+  try {
+    const { baseUrl } = ctx;
+    const loginRes = await realFetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'shop@morrowandrye.com', password: 'password123' })
+    });
+    const cookie = extractCookies(loginRes);
+    const listings = await (await realFetch(`${baseUrl}/api/listings`)).json();
+    const target = listings.find((l) => l.shop.includes('Morrow') && l.quantity >= 1);
+
+    const orderRes = await realFetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ listingId: target.id, quantity: 1, buyerName: '=CMD|" /C calc"!A0' })
+    });
+    assert.equal(orderRes.status, 201);
+
+    const csvRes = await realFetch(`${baseUrl}/api/org/orders/export`, { headers: { cookie } });
+    assert.equal(csvRes.status, 200);
+    const disposition = csvRes.headers.get('content-disposition') || '';
+    assert.match(disposition, /^attachment; filename="lastplate-orders-[a-z0-9-]+\.csv"$/);
+    const csvText = await csvRes.text();
+    assert.ok(csvText.includes("'=CMD|"));
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('Origin/SSRF formal counterexamples: IPv4-mapped hex IPv6, NAT64, 6to4, Teredo, trailing dot, scheme downgrade, webhook replay', async () => {
+  const { assertSafeWebhookUrl } = await import('../src/lib/url-guard.mjs');
+  const { createOriginGuardMiddleware } = await import('../src/middleware/security.mjs');
+
+  for (const bad of [
+    'http://[::ffff:127.0.0.1]/',
+    'http://[::ffff:7f00:1]/',
+    'http://[::ffff:169.254.169.254]/',
+    'http://[64:ff9b::7f00:1]/',
+    'http://[2002:7f00:1::]/',
+    'http://[2001:0000::]/',
+    'http://localhost./',
+    'http://metadata.google.internal./'
+  ]) {
+    assert.throws(() => assertSafeWebhookUrl(bad, { isProduction: false }), `Should block ${bad}`);
+  }
+  // Legitimate public IPv6 must still pass
+  assert.doesNotThrow(() => assertSafeWebhookUrl('https://[2606:2800:220:1:248:1893:25c8:1946]/hook', { isProduction: true }));
+
+  // Origin guard rejects both Origin: null and scheme downgrade (http -> https)
+  const guard = createOriginGuardMiddleware();
+  let errNull = null;
+  guard(
+    { method: 'POST', headers: { origin: 'null', host: 'app.example.com' }, protocol: 'https', get: () => 'app.example.com' },
+    {},
+    (e) => { errNull = e; }
+  );
+  assert.equal(errNull?.statusCode, 403);
+
+  let errDowngrade = null;
+  guard(
+    { method: 'POST', headers: { origin: 'http://app.example.com', host: 'app.example.com' }, protocol: 'https', get: () => 'app.example.com' },
+    {},
+    (e) => { errDowngrade = e; }
+  );
+  assert.equal(errDowngrade?.statusCode, 403);
+
+  let okSameOrigin = null;
+  guard(
+    { method: 'POST', headers: { origin: 'https://app.example.com', host: 'app.example.com' }, protocol: 'https', get: () => 'app.example.com' },
+    {},
+    (e) => { okSameOrigin = e || 'ok'; }
+  );
+  assert.equal(okSameOrigin, 'ok');
+
+  // Replaying PAYMENT.CAPTURE.COMPLETED on a cancelled order must NOT resurrect it
+  const ctx = await startTestApp({
+    PAYPAL_CLIENT_ID: 'mock-pp-id',
+    PAYPAL_CLIENT_SECRET: 'mock-pp-secret',
+    PAYPAL_WEBHOOK_ID: 'mock-wh-id',
+    CURRENCY: 'CAD'
+  });
+  try {
+    const { baseUrl, instance } = ctx;
+    const listings = await (await realFetch(`${baseUrl}/api/listings`)).json();
+    const target = listings.find((l) => l.quantity >= 1);
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes('/v1/oauth2/token')) return new Response(JSON.stringify({ access_token: 'mock-tok' }), { status: 200 });
+      if (s.endsWith('/v2/checkout/orders')) return new Response(JSON.stringify({ id: 'PP-REPLAY-1' }), { status: 201 });
+      if (s.includes('/v1/notifications/verify-webhook-signature')) return new Response(JSON.stringify({ verification_status: 'SUCCESS' }), { status: 200 });
+      return realFetch(url, init);
+    };
+
+    const createRes = await realFetch(`${baseUrl}/api/orders/create`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ listingId: target.id, quantity: 1 })
+    });
+    assert.equal(createRes.status, 200);
+    instance.db.prepare("UPDATE orders SET status = 'cancelled' WHERE paypal_order_id = ?").run('PP-REPLAY-1');
+
+    const replayRes = await realFetch(`${baseUrl}/api/payments/webhook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        event_type: 'PAYMENT.CAPTURE.COMPLETED',
+        resource: {
+          id: 'CAP-REPLAY',
+          amount: { currency_code: 'CAD', value: Number(target.price).toFixed(2) },
+          supplementary_data: { related_ids: { order_id: 'PP-REPLAY-1' } }
+        }
+      })
+    });
+    assert.equal(replayRes.status, 200);
+    assert.equal((await replayRes.json()).handled, false);
+    assert.equal(instance.db.prepare('SELECT status FROM orders WHERE paypal_order_id = ?').get('PP-REPLAY-1').status, 'cancelled');
+  } finally {
+    globalThis.fetch = realFetch;
+    await ctx.close();
+  }
+});
+
+test('Origin normalization, dummy Authorization header blocked, IANA special-purpose IPv4, and concurrent capture/webhook idempotency', async () => {
+  const { assertSafeWebhookUrl } = await import('../src/lib/url-guard.mjs');
+  const { createOriginGuardMiddleware } = await import('../src/middleware/security.mjs');
+
+  for (const bad of ['http://198.18.0.1/', 'http://192.0.2.1/', 'http://198.51.100.1/', 'http://203.0.113.1/']) {
+    assert.throws(() => assertSafeWebhookUrl(bad, { isProduction: false }), `Should block ${bad}`);
+  }
+
+  const guard = createOriginGuardMiddleware();
+  const runGuard = (req) => {
+    let err = null;
+    guard(req, {}, (e) => { err = e; });
+    return err;
+  };
+
+  // Dummy Authorization header without verified req.auth.type === 'api_key' must NOT bypass Origin guard
+  assert.equal(
+    runGuard({
+      method: 'POST',
+      headers: { authorization: 'Bearer fake', origin: 'https://evil.example', host: 'app.example.com' },
+      protocol: 'https',
+      get: (h) => (h.toLowerCase() === 'host' ? 'app.example.com' : undefined)
+    })?.statusCode,
+    403
+  );
+
+  // Verified API key is allowed to skip Origin guard
+  assert.equal(
+    runGuard({
+      method: 'POST',
+      auth: { type: 'api_key' },
+      headers: { origin: 'https://pos.example.com', host: 'app.example.com' },
+      protocol: 'https',
+      get: (h) => (h.toLowerCase() === 'host' ? 'app.example.com' : undefined)
+    }),
+    undefined
+  );
+
+  // Uppercase Host and explicit default :443 port normalize cleanly to same origin
+  assert.equal(
+    runGuard({
+      method: 'POST',
+      headers: { origin: 'https://app.example.com', host: 'APP.EXAMPLE.COM' },
+      protocol: 'https',
+      get: () => 'APP.EXAMPLE.COM'
+    }),
+    undefined
+  );
+  assert.equal(
+    runGuard({
+      method: 'POST',
+      headers: { origin: 'https://app.example.com', host: 'app.example.com:443' },
+      protocol: 'https',
+      get: () => 'app.example.com:443'
+    }),
+    undefined
+  );
+
+  // Concurrent webhook win during PayPal capture returns idempotent 200 COMPLETED instead of 409
+  const ctx = await startTestApp({
+    PAYPAL_CLIENT_ID: 'mock-pp-id',
+    PAYPAL_CLIENT_SECRET: 'mock-pp-secret',
+    CURRENCY: 'CAD'
+  });
+  try {
+    const { baseUrl, instance } = ctx;
+    const listings = await (await realFetch(`${baseUrl}/api/listings`)).json();
+    const target = listings.find((l) => l.quantity >= 1);
+
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes('/v1/oauth2/token')) return new Response(JSON.stringify({ access_token: 'mock-tok' }), { status: 200 });
+      if (s.endsWith('/v2/checkout/orders')) return new Response(JSON.stringify({ id: 'PP-RACE-1' }), { status: 201 });
+      if (s.includes('/PP-RACE-1/capture')) {
+        // Simulate webhook winning status transition while captureCheckout awaits PayPal
+        instance.db.prepare("UPDATE orders SET status = 'paid', expires_at = NULL WHERE paypal_order_id = ?").run('PP-RACE-1');
+        return new Response(JSON.stringify({
+          status: 'COMPLETED',
+          purchase_units: [{ payments: { captures: [{ id: 'CAP-RACE-1', amount: { currency_code: 'CAD', value: Number(target.price).toFixed(2) } }] } }]
+        }), { status: 200 });
+      }
+      return realFetch(url, init);
+    };
+
+    const createRes = await realFetch(`${baseUrl}/api/orders/create`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ listingId: target.id, quantity: 1 })
+    });
+    const created = await createRes.json();
+
+    const capRes = await realFetch(`${baseUrl}/api/orders/capture`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ orderId: created.id, checkoutToken: created.checkoutToken })
+    });
+    assert.equal(capRes.status, 200);
+    assert.equal((await capRes.json()).status, 'COMPLETED');
+  } finally {
+    globalThis.fetch = realFetch;
+    await ctx.close();
+  }
+});
+
+test('Alloy invariants: capturing lock defeats expiry race, refund_pending blocks verify, custom_id recovery, PayPal-Request-Id header', async () => {
+  const ctx = await startTestApp({
+    PAYPAL_CLIENT_ID: 'mock-pp-id',
+    PAYPAL_CLIENT_SECRET: 'mock-pp-secret',
+    PAYPAL_WEBHOOK_ID: 'mock-wh-id',
+    CURRENCY: 'CAD'
+  });
+  try {
+    const { baseUrl, instance } = ctx;
+    const listings = await (await realFetch(`${baseUrl}/api/listings`)).json();
+    const target = listings.find((l) => l.shop.includes('Morrow') && l.quantity >= 2);
+    const startQty = target.quantity;
+
+    const seenRequestIds = [];
+    let releaseRefund;
+    const refundPaused = new Promise((resolve) => { releaseRefund = resolve; });
+    let refundEnteredResolve;
+    const refundEntered = new Promise((resolve) => { refundEnteredResolve = resolve; });
+
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (init?.headers?.['PayPal-Request-Id']) {
+        seenRequestIds.push(init.headers['PayPal-Request-Id']);
+      }
+      if (s.includes('/v1/oauth2/token')) {
+        return new Response(JSON.stringify({ access_token: 'mock-tok' }), { status: 200 });
+      }
+      if (s.endsWith('/v2/checkout/orders')) {
+        return new Response(JSON.stringify({ id: 'PP-LOCK-1' }), { status: 201 });
+      }
+      if (s.includes('/PP-LOCK-1/capture')) {
+        // Set expires_at in the past and run expiry sweep MID-CAPTURE — 'capturing' lock must protect it
+        instance.db.prepare('UPDATE orders SET expires_at = ? WHERE paypal_order_id = ?')
+          .run(new Date(Date.now() - 60_000).toISOString(), 'PP-LOCK-1');
+        assert.equal(instance.orderService.expireStaleOrders(), 0);
+        assert.equal(instance.db.prepare('SELECT status FROM orders WHERE paypal_order_id = ?').get('PP-LOCK-1').status, 'capturing');
+        return new Response(JSON.stringify({
+          status: 'COMPLETED',
+          purchase_units: [{ payments: { captures: [{ id: 'CAP-LOCK-1', amount: { currency_code: 'CAD', value: Number(target.price).toFixed(2) } }] } }]
+        }), { status: 200 });
+      }
+      if (s.endsWith('/v2/checkout/orders/PP-LOCK-1')) {
+        return new Response(JSON.stringify({
+          purchase_units: [{ payments: { captures: [{ id: 'CAP-LOCK-1', amount: { currency_code: 'CAD', value: Number(target.price).toFixed(2) } }] } }]
+        }), { status: 200 });
+      }
+      if (s.includes('/v2/payments/captures/CAP-LOCK-1/refund')) {
+        refundEnteredResolve();
+        await refundPaused;
+        return new Response(JSON.stringify({ id: 'REF-LOCK-1', status: 'COMPLETED' }), { status: 201 });
+      }
+      if (s.includes('/v1/notifications/verify-webhook-signature')) {
+        return new Response(JSON.stringify({ verification_status: 'SUCCESS' }), { status: 200 });
+      }
+      return realFetch(url, init);
+    };
+
+    // 1. Capture protected against expiry sweep while in flight + PayPal-Request-Id sent
+    const createRes = await realFetch(`${baseUrl}/api/orders/create`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ listingId: target.id, quantity: 1 })
+    });
+    const created = await createRes.json();
+    const capRes = await realFetch(`${baseUrl}/api/orders/capture`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ orderId: created.id, checkoutToken: created.checkoutToken })
+    });
+    assert.equal(capRes.status, 200);
+    assert.equal(instance.db.prepare('SELECT status FROM orders WHERE paypal_order_id = ?').get('PP-LOCK-1').status, 'paid');
+
+    // 2. refund_pending blocks cashier verifyPickupCode() during in-flight PayPal refund
+    const loginRes = await realFetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'shop@morrowandrye.com', password: 'password123' })
+    });
+    const cookie = extractCookies(loginRes);
+    const paidRow = instance.db.prepare('SELECT id, pickup_code FROM orders WHERE paypal_order_id = ?').get('PP-LOCK-1');
+
+    const cancelPromise = realFetch(`${baseUrl}/api/orders/${paidRow.id}/status`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ status: 'cancelled' })
+    });
+    await refundEntered;
+    assert.equal(instance.db.prepare('SELECT status FROM orders WHERE id = ?').get(paidRow.id).status, 'refund_pending');
+
+    const verifyDuringRefund = await realFetch(`${baseUrl}/api/seller/orders/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ pickupCode: paidRow.pickup_code })
+    });
+    assert.equal(verifyDuringRefund.status, 409);
+
+    releaseRefund();
+    const cancelRes = await cancelPromise;
+    assert.equal(cancelRes.status, 200);
+    assert.equal(instance.db.prepare('SELECT status FROM orders WHERE id = ?').get(paidRow.id).status, 'cancelled');
+    assert.equal((await (await realFetch(`${baseUrl}/api/listings/${target.id}`)).json()).listing.quantity, startQty);
+
+    // 3. Verify PayPal-Request-Id header was sent on create, capture, and refund
+    assert.ok(seenRequestIds.some((id) => id.startsWith('lp-create-')));
+    assert.ok(seenRequestIds.some((id) => id.startsWith('lp-capture-')));
+    assert.ok(seenRequestIds.some((id) => id.startsWith('lp-refund-')));
+
+    // 4. Crash recovery: paypal_order_id NULL linked via webhook resource.custom_id
+    const orphanedRes = instance.db.prepare(`
+      INSERT INTO orders (listing_id, seller_id, organization_id, store_id, buyer_name, quantity, total, status, pickup_code, paypal_order_id)
+      VALUES (?, 1, 1, 1, 'Guest', 1, ?, 'created', 'LP-ORPHAN1', NULL)
+    `).run(target.id, target.price);
+    const orphanId = Number(orphanedRes.lastInsertRowid);
+
+    const recoverRes = await realFetch(`${baseUrl}/api/payments/webhook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        event_type: 'PAYMENT.CAPTURE.COMPLETED',
+        resource: {
+          id: 'CAP-RECOVER-1',
+          custom_id: String(orphanId),
+          amount: { currency_code: 'CAD', value: Number(target.price).toFixed(2) },
+          supplementary_data: { related_ids: { order_id: 'PP-RECOVER-1' } }
+        }
+      })
+    });
+    assert.equal(recoverRes.status, 200);
+    assert.equal((await recoverRes.json()).handled, true);
+    const recovered = instance.db.prepare('SELECT status, paypal_order_id FROM orders WHERE id = ?').get(orphanId);
+    assert.equal(recovered.status, 'paid');
+    assert.equal(recovered.paypal_order_id, 'PP-RECOVER-1');
   } finally {
     globalThis.fetch = realFetch;
     await ctx.close();

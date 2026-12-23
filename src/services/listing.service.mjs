@@ -50,8 +50,21 @@ export function parseTags(value) {
   }
 }
 
+function isSafeImageUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/images/') && !trimmed.startsWith('//')) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function getListingPhoto(row) {
-  if (row.image_url) return row.image_url;
+  if (row.image_url && isSafeImageUrl(row.image_url)) return row.image_url.trim();
   const t = `${row.title || ''} ${row.category || ''}`.toLowerCase();
   if (t.includes('closing box') || t.includes('croissant') || t.includes('favourite')) {
     return 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=720&q=80';

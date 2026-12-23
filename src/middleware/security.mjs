@@ -39,14 +39,21 @@ export function createOriginGuardMiddleware() {
   const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
   return (req, res, next) => {
     if (safeMethods.has(req.method)) return next();
-    if (req.headers.authorization || req.headers['x-api-key']) return next();
+    if (req.auth?.type === 'api_key') return next();
 
     const origin = req.headers.origin;
     const host = req.get('host');
     if (origin && host) {
       try {
-        const originHost = new URL(origin).host;
-        if (originHost !== host) {
+        const originUrl = new URL(origin);
+        const expectedOrigin = req.protocol
+          ? new URL(`${req.protocol}://${host}`).origin
+          : null;
+        if (expectedOrigin) {
+          if (originUrl.origin !== expectedOrigin) {
+            return next(new ForbiddenError('Cross-origin state-changing request rejected.'));
+          }
+        } else if (originUrl.host !== host.toLowerCase()) {
           return next(new ForbiddenError('Cross-origin state-changing request rejected.'));
         }
       } catch {

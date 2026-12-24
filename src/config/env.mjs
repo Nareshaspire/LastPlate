@@ -35,8 +35,36 @@ const envSchema = z.object({
   PAYPAL_ENV: z.enum(['sandbox', 'live']).default('sandbox'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info'),
   ORDER_RESERVATION_TTL_MINUTES: z.coerce.number().int().min(1).max(240).default(15),
-  TRUST_PROXY: z.string().optional().default('')
+  TRUST_PROXY: z.string().optional().default(''),
+  MAP_TILE_URL: z.string().trim().optional().default(''),
+  MAP_TILE_ATTRIBUTION: z.string().trim().max(300).optional().default('')
 });
+
+const DEFAULT_MAP_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+const DEFAULT_MAP_TILE_ATTRIBUTION = '© OpenStreetMap contributors';
+
+function resolveMapTileConfig(rawUrl, rawAttribution) {
+  const candidate = rawUrl || DEFAULT_MAP_TILE_URL;
+  const attribution = rawAttribution || DEFAULT_MAP_TILE_ATTRIBUTION;
+  try {
+    const testUrl = candidate
+      .replaceAll('{s}', 'a')
+      .replaceAll('{z}', '1')
+      .replaceAll('{x}', '1')
+      .replaceAll('{y}', '1')
+      .replaceAll('{r}', '');
+    const parsed = new URL(testUrl);
+    if (parsed.protocol !== 'https:') {
+      return { mapTileUrl: DEFAULT_MAP_TILE_URL, mapTileAttribution: DEFAULT_MAP_TILE_ATTRIBUTION, mapTileOrigin: 'https://*.tile.openstreetmap.org' };
+    }
+    const host = candidate.includes('{s}')
+      ? new URL(candidate.replaceAll('{s}', 'sub').replaceAll('{z}', '1').replaceAll('{x}', '1').replaceAll('{y}', '1').replaceAll('{r}', '')).host.replace(/^sub\./, '*.')
+      : parsed.host;
+    return { mapTileUrl: candidate, mapTileAttribution: attribution, mapTileOrigin: `https://${host}` };
+  } catch {
+    return { mapTileUrl: DEFAULT_MAP_TILE_URL, mapTileAttribution: DEFAULT_MAP_TILE_ATTRIBUTION, mapTileOrigin: 'https://*.tile.openstreetmap.org' };
+  }
+}
 
 export function loadConfig(overrides = {}) {
   const merged = {
@@ -63,6 +91,8 @@ export function loadConfig(overrides = {}) {
     ...effectiveSessionSecrets.map((s) => `webhook-v1:${s}`)
   ];
 
+  const mapTile = resolveMapTileConfig(parsed.MAP_TILE_URL, parsed.MAP_TILE_ATTRIBUTION);
+
   return {
     root: projectRoot,
     publicDir: join(projectRoot, 'public'),
@@ -88,6 +118,7 @@ export function loadConfig(overrides = {}) {
     paypalConfigured: Boolean(parsed.PAYPAL_CLIENT_ID && parsed.PAYPAL_CLIENT_SECRET),
     logLevel: parsed.LOG_LEVEL,
     orderReservationTtlMinutes: parsed.ORDER_RESERVATION_TTL_MINUTES,
-    trustProxy
+    trustProxy,
+    ...mapTile
   };
 }

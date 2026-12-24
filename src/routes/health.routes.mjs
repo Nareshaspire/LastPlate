@@ -11,7 +11,9 @@ export function createHealthRoutes({ db, config, metrics, authMiddleware }) {
       currency: config.currency,
       co2KgPerMeal: config.co2KgPerMeal ?? 2.45,
       aiConfigured: config.aiConfigured,
-      environment: config.nodeEnv
+      environment: config.nodeEnv,
+      mapTileUrl: config.mapTileUrl,
+      mapTileAttribution: config.mapTileAttribution
     });
   });
 

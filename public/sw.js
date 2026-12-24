@@ -1,9 +1,11 @@
-const CACHE_NAME = 'lastplate-cache-v22';
+const CACHE_NAME = 'lastplate-cache-v23';
 const API_CACHE_NAME = 'lastplate-api-v1';
 const CACHEABLE_PUBLIC_API_PATHS = new Set(['/api/listings', '/api/config']);
 const STATIC_ASSETS = [
   '/',
   '/index.html',
+  '/privacy.html',
+  '/terms.html',
   '/flyer.html',
   '/flyer.css',
   '/flyer.js',
@@ -21,6 +23,9 @@ const STATIC_ASSETS = [
   '/manifest.json',
   '/favicon.png',
   '/favicon-32.png',
+  '/images/icon-192.png',
+  '/images/icon-512.png',
+  '/images/icon-maskable-512.png',
   '/images/logo.webp',
   '/images/logo-horizontal.webp',
   '/images/logo-icon-96.webp',
@@ -35,8 +40,14 @@ self.addEventListener('install', (event) => {
       return cache.addAll(STATIC_ASSETS).catch((err) => {
         console.warn('Pre-cache warning (some assets optional):', err);
       });
-    }).then(() => self.skipWaiting())
+    })
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {

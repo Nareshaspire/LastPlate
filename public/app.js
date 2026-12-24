@@ -24,9 +24,34 @@ import {
   syncFavoriteShops
 } from './js/storage.js';
 
+let pendingServiceWorker = null;
+let swReloadRequested = false;
+
+function showSwUpdatePrompt(worker) {
+  pendingServiceWorker = worker;
+  document.querySelector('#sw-update-banner')?.classList.remove('hidden');
+}
+
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swReloadRequested) window.location.reload();
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((err) => {
+    navigator.serviceWorker.register('/sw.js').then((registration) => {
+      if (registration.waiting && navigator.serviceWorker.controller) {
+        showSwUpdatePrompt(registration.waiting);
+      }
+      registration.addEventListener('updatefound', () => {
+        const installing = registration.installing;
+        if (!installing) return;
+        installing.addEventListener('statechange', () => {
+          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+            showSwUpdatePrompt(installing);
+          }
+        });
+      });
+    }).catch((err) => {
       console.debug('ServiceWorker notice:', err);
     });
   });
@@ -243,9 +268,11 @@ async function initOrUpdateMap(listings) {
   }
   if (!leafletMap) {
     leafletMap = L.map('map-view', { center: [43.6495, -79.3905], zoom: 14, zoomControl: true });
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    const tileUrl = state.config?.mapTileUrl || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const tileAttribution = state.config?.mapTileAttribution || '© OpenStreetMap contributors';
+    L.tileLayer(tileUrl, {
       maxZoom: 19,
-      attribution: '© OpenStreetMap contributors'
+      attribution: tileAttribution
     }).addTo(leafletMap);
     mapEl.addEventListener('click', (event) => {
       const btn = event.target.closest('[data-open-listing]');
@@ -1091,6 +1118,15 @@ window.addEventListener('lastplate:offline', (event) => {
   updateOfflineStatus();
   if (prevCached !== state.listingsFromCache && state.listings.length > 0) {
     renderListings();
+  }
+});
+
+document.querySelector('#sw-reload-btn')?.addEventListener('click', () => {
+  if (pendingServiceWorker) {
+    swReloadRequested = true;
+    pendingServiceWorker.postMessage({ type: 'SKIP_WAITING' });
+  } else {
+    window.location.reload();
   }
 });
 

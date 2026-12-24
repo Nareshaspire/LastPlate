@@ -16,8 +16,9 @@ LastPlate is a container-ready, zero-build Node.js + SQLite application. The **p
 ### Deploy via Blueprint
 1. Push your branch to GitHub.
 2. In Render Dashboard, click **New +** → **Blueprint** and select this repository.
-3. Supply optional secrets (`OPENAI_API_KEY`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, and optionally `WEBHOOK_ENCRYPTION_KEY`).
-4. Confirm the service reaches healthy status via `/api/health/ready`.
+3. Supply required production secrets (`OPENAI_API_KEY`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`, and `WEBHOOK_ENCRYPTION_KEY`) and optional map tile config (`MAP_TILE_URL`, `MAP_TILE_ATTRIBUTION`). `PAYPAL_ENV` defaults to `live` in `render.yaml` and automatically switches CSP `connect-src` to `https://api-m.paypal.com`.
+4. Attach your custom domain in Render (automatic TLS/HTTPS), register the live PayPal webhook pointing to `https://<your-domain>/api/payments/webhook`, and confirm `/api/health/ready` returns `200`.
+5. Schedule an off-disk daily backup cron using the `VACUUM INTO` / `.backup` commands below (Render's starter disk does not auto-snapshot SQLite).
 
 > **Required production invariant:** `SESSION_SECRET` must be set to a strong non-default value; `src/app.mjs` throws on startup in `NODE_ENV=production` otherwise, and demo accounts are not seeded in production.
 

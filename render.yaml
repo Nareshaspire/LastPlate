@@ -26,6 +26,8 @@ services:
         value: gpt-4o-mini
       - key: OPENAI_API_KEY
         sync: false
+      - key: PAYPAL_ENV
+        value: live
       - key: PAYPAL_CLIENT_ID
         sync: false
       - key: PAYPAL_CLIENT_SECRET
@@ -33,5 +35,9 @@ services:
       - key: PAYPAL_WEBHOOK_ID
         sync: false
       - key: WEBHOOK_ENCRYPTION_KEY
+        sync: false
+      - key: MAP_TILE_URL
+        sync: false
+      - key: MAP_TILE_ATTRIBUTION
         sync: false
 

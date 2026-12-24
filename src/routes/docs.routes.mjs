@@ -101,7 +101,9 @@ const openApiSpec = {
                     paypalClientId: { type: 'string' },
                     currency: { type: 'string' },
                     aiConfigured: { type: 'boolean' },
-                    environment: { type: 'string' }
+                    environment: { type: 'string' },
+                    mapTileUrl: { type: 'string' },
+                    mapTileAttribution: { type: 'string' }
                   }
                 }
               }

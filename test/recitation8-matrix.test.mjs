@@ -681,3 +681,52 @@ test('Feature 5: verified post-pickup ratings enforce ownership, picked_up state
     await ctx.close();
   }
 });
+
+test('Production launch readiness: legal pages, manifest icons, live PayPal CSP, and configurable MAP_TILE_URL', async () => {
+  const ctxLive = await startTestApp({
+    PAYPAL_ENV: 'live',
+    MAP_TILE_URL: 'https://{s}.tiles.example.com/{z}/{x}/{y}.png',
+    MAP_TILE_ATTRIBUTION: '© Example Maps'
+  });
+  try {
+    const { baseUrl } = ctxLive;
+
+    for (const page of ['/privacy.html', '/terms.html']) {
+      const res = await realFetch(`${baseUrl}${page}`);
+      assert.equal(res.status, 200);
+      const csp = res.headers.get('content-security-policy') || '';
+      assert.match(csp, /connect-src[^;]*https:\/\/api-m\.paypal\.com/);
+      assert.match(csp, /img-src[^;]*https:\/\/\*\.tiles\.example\.com/);
+      assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
+      const html = await res.text();
+      assert.doesNotMatch(html, /<script[\s>]/i);
+    }
+
+    const cfg = await (await realFetch(`${baseUrl}/api/config`)).json();
+    assert.equal(cfg.mapTileUrl, 'https://{s}.tiles.example.com/{z}/{x}/{y}.png');
+    assert.equal(cfg.mapTileAttribution, '© Example Maps');
+
+    const manifest = await (await realFetch(`${baseUrl}/manifest.json`)).json();
+    const icons = manifest.icons || [];
+    assert.ok(icons.some((i) => i.sizes === '192x192' && i.purpose === 'any'));
+    assert.ok(icons.some((i) => i.sizes === '512x512' && i.purpose === 'any'));
+    assert.ok(icons.some((i) => i.sizes === '512x512' && i.purpose === 'maskable'));
+    for (const icon of icons) {
+      const iconRes = await realFetch(`${baseUrl}${icon.src}`);
+      assert.equal(iconRes.status, 200, `Missing icon asset ${icon.src}`);
+    }
+  } finally {
+    await ctxLive.close();
+  }
+
+  // Non-HTTPS MAP_TILE_URL safely falls back to OpenStreetMap
+  const ctxFallback = await startTestApp({
+    MAP_TILE_URL: 'http://insecure.example.com/{z}/{x}/{y}.png'
+  });
+  try {
+    const cfg = await (await realFetch(`${ctxFallback.baseUrl}/api/config`)).json();
+    assert.equal(cfg.mapTileUrl, 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png');
+  } finally {
+    await ctxFallback.close();
+  }
+});

@@ -86,6 +86,7 @@ export function createSellerConsole({
         <label class="form-label" for="ingredients">Ingredients & allergen information</label><textarea class="form-control" id="ingredients" name="ingredients" rows="2" placeholder="Only include ingredient and allergen information you are confident about." required></textarea>
         <fieldset class="dietary-fieldset"><legend class="form-label">Dietary tags (only select what your shop confirms)</legend><div class="dietary-checkbox-grid"><label class="dietary-check"><input type="checkbox" name="dietary" value="Vegan"> Vegan</label><label class="dietary-check"><input type="checkbox" name="dietary" value="Vegetarian"> Vegetarian</label><label class="dietary-check"><input type="checkbox" name="dietary" value="Gluten-Free"> Gluten-Free</label><label class="dietary-check"><input type="checkbox" name="dietary" value="Halal"> Halal</label></div></fieldset>
         <label class="form-label" for="notes">Other seller notes</label><input class="form-control" id="notes" name="notes" placeholder="e.g. packed in a paper bag">
+        <label class="allergen-confirm-check"><input type="checkbox" id="allergen-confirm" name="allergenConfirmed" required><span>I confirm the ingredients, allergen notes, dietary tags, and any AI-drafted copy are accurate for this bundle (<a href="/terms.html" target="_blank" rel="noopener">Merchant Terms</a>).</span></label>
         <div class="seller-actions"><button class="button button-outline" id="draft-button" type="button">✦ Draft with AI</button><button class="button button-dark" id="publish-button" type="submit">Publish find <span>↗</span></button></div>
         <div class="ai-status"><span class="ai-stars">✳</span><span id="ai-status-text">AI makes a first draft; you stay in control.</span></div><div id="seller-preview"></div>
       </form>`;
@@ -129,6 +130,9 @@ export function createSellerConsole({
       const formData = new FormData(form);
       const values = Object.fromEntries(formData.entries());
       const dietary = formData.getAll('dietary').map(String);
+      if (!form.querySelector('#allergen-confirm')?.checked) {
+        return notify('Confirm ingredients, allergens, and dietary tags before publishing.');
+      }
       const approvedTitle = document.querySelector('#draft-title')?.value.trim() || `${values.category || 'Surplus'} Bundle`;
       const approvedDescription = document.querySelector('#draft-description')?.value.trim() || String(values.items || '').trim();
       if (approvedDescription.length < 10) {

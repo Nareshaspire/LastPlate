@@ -25,7 +25,7 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   DATABASE_PATH: z.string().trim().min(1).optional(),
   CURRENCY: z.string().trim().min(3).max(3).default('CAD'),
-  SESSION_SECRET: z.string().min(8).default('lastplate-dev-session-secret-change-me'),
+  SESSION_SECRET: z.string().min(8).default('lastbite-dev-session-secret-change-me'),
   WEBHOOK_ENCRYPTION_KEY: z.string().trim().optional().default(''),
   OPENAI_API_KEY: z.string().trim().optional().default(''),
   OPENAI_MODEL: z.string().trim().min(1).default('gpt-4o-mini'),
@@ -85,7 +85,7 @@ export function loadConfig(overrides = {}) {
         ? 1
         : false;
 
-  const effectiveSessionSecrets = sessionSecrets.length ? sessionSecrets : ['lastplate-dev-session-secret-change-me'];
+  const effectiveSessionSecrets = sessionSecrets.length ? sessionSecrets : ['lastbite-dev-session-secret-change-me'];
   const webhookEncryptionKeys = [
     ...(parsed.WEBHOOK_ENCRYPTION_KEY ? [`webhook-v1:${parsed.WEBHOOK_ENCRYPTION_KEY}`] : []),
     ...effectiveSessionSecrets.map((s) => `webhook-v1:${s}`)
@@ -100,14 +100,14 @@ export function loadConfig(overrides = {}) {
     isProduction: parsed.NODE_ENV === 'production',
     isTest: parsed.NODE_ENV === 'test' || process.argv.includes('--test'),
     port: parsed.PORT,
-    databasePath: parsed.DATABASE_PATH || join(projectRoot, 'lastplate.db'),
+    databasePath: parsed.DATABASE_PATH || join(projectRoot, 'lastbite.db'),
     currency: parsed.CURRENCY.toUpperCase(),
     co2KgPerMeal: 2.45,
     sessionSecrets: effectiveSessionSecrets,
     sessionCookieName: parsed.NODE_ENV === 'production' ? '__Host-lp.sid' : 'connect.sid',
     guestCookieName: parsed.NODE_ENV === 'production' ? '__Host-lp.guest' : 'lp.guest',
     webhookEncryptionKeys,
-    usingDefaultSessionSecret: parsed.SESSION_SECRET === 'lastplate-dev-session-secret-change-me',
+    usingDefaultSessionSecret: parsed.SESSION_SECRET === 'lastbite-dev-session-secret-change-me',
     openaiApiKey: parsed.OPENAI_API_KEY,
     openaiModel: parsed.OPENAI_MODEL,
     aiConfigured: Boolean(parsed.OPENAI_API_KEY),

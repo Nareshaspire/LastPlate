@@ -4,6 +4,9 @@ node_modules/
 !.env.example
 npm-debug.log*
 .DS_Store
+lastbite.db
+lastbite.db-shm
+lastbite.db-wal
 lastplate.db
 lastplate.db-shm
 lastplate.db-wal

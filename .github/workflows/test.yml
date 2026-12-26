@@ -36,5 +36,5 @@ jobs:
       run: node --test --experimental-test-coverage --test-coverage-lines=85 --test-coverage-functions=80 test/*.test.mjs
 
     - name: Verify production Docker image builds
-      run: docker build -t lastplate:ci .
+      run: docker build -t lastbite:ci .
 

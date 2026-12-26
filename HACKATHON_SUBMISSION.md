@@ -2,11 +2,11 @@
 
 ## Project title
 
-LastPlate — AI surplus-food marketplace
+LastBite — AI surplus-food marketplace
 
 ## Short description
 
-LastPlate helps neighbourhood bakeries and cafés turn end-of-day surplus into pickup bundles. Sellers enter the remaining items and verified ingredient information; AI drafts an editable listing, and shoppers can ask for a match in plain language. The app then supports a PayPal Sandbox checkout flow and pickup confirmation.
+LastBite helps neighbourhood bakeries and cafés turn end-of-day surplus into pickup bundles. Sellers enter the remaining items and verified ingredient information; AI drafts an editable listing, and shoppers can ask for a match in plain language. The app then supports a PayPal Sandbox checkout flow and pickup confirmation.
 
 ## What is new in this hackathon build
 

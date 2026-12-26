@@ -85,38 +85,38 @@ export function createMetrics() {
 
     renderPrometheus() {
       const lines = [
-        '# HELP lastplate_uptime_seconds Process uptime in seconds',
-        '# TYPE lastplate_uptime_seconds gauge',
-        `lastplate_uptime_seconds ${Math.round((Date.now() - startedAt) / 1000)}`,
-        '# HELP lastplate_http_requests_total Total HTTP requests processed',
-        '# TYPE lastplate_http_requests_total counter'
+        '# HELP lastbite_uptime_seconds Process uptime in seconds',
+        '# TYPE lastbite_uptime_seconds gauge',
+        `lastbite_uptime_seconds ${Math.round((Date.now() - startedAt) / 1000)}`,
+        '# HELP lastbite_http_requests_total Total HTTP requests processed',
+        '# TYPE lastbite_http_requests_total counter'
       ];
       for (const [key, count] of counters.httpRequestsTotal.entries()) {
         const [method, route, statusClass] = key.split('|');
-        lines.push(`lastplate_http_requests_total{method="${escapePromLabel(method)}",route="${escapePromLabel(route)}",status_class="${escapePromLabel(statusClass)}"} ${count}`);
+        lines.push(`lastbite_http_requests_total{method="${escapePromLabel(method)}",route="${escapePromLabel(route)}",status_class="${escapePromLabel(statusClass)}"} ${count}`);
       }
-      lines.push('# HELP lastplate_http_request_duration_ms HTTP request latency histogram');
-      lines.push('# TYPE lastplate_http_request_duration_ms histogram');
+      lines.push('# HELP lastbite_http_request_duration_ms HTTP request latency histogram');
+      lines.push('# TYPE lastbite_http_request_duration_ms histogram');
       let cumulative = 0;
       for (let i = 0; i < durationBuckets.length; i += 1) {
         cumulative += durationCounts[i];
-        lines.push(`lastplate_http_request_duration_ms_bucket{le="${durationBuckets[i]}"} ${cumulative}`);
+        lines.push(`lastbite_http_request_duration_ms_bucket{le="${durationBuckets[i]}"} ${cumulative}`);
       }
       cumulative += durationCounts[durationCounts.length - 1];
-      lines.push(`lastplate_http_request_duration_ms_bucket{le="+Inf"} ${cumulative}`);
-      lines.push(`lastplate_http_request_duration_ms_sum ${durationSumMs.toFixed(2)}`);
-      lines.push(`lastplate_http_request_duration_ms_count ${durationTotal}`);
+      lines.push(`lastbite_http_request_duration_ms_bucket{le="+Inf"} ${cumulative}`);
+      lines.push(`lastbite_http_request_duration_ms_sum ${durationSumMs.toFixed(2)}`);
+      lines.push(`lastbite_http_request_duration_ms_count ${durationTotal}`);
 
       const scalarCounters = [
-        ['lastplate_orders_created_total', counters.ordersCreated],
-        ['lastplate_orders_paid_total', counters.ordersPaid],
-        ['lastplate_orders_picked_up_total', counters.ordersPickedUp],
-        ['lastplate_orders_cancelled_total', counters.ordersCancelled],
-        ['lastplate_orders_expired_total', counters.ordersExpired],
-        ['lastplate_ai_requests_total', counters.aiRequestsTotal],
-        ['lastplate_ai_fallbacks_total', counters.aiFallbackTotal],
-        ['lastplate_auth_failures_total', counters.authFailuresTotal],
-        ['lastplate_auth_lockouts_total', counters.authLockoutsTotal]
+        ['lastbite_orders_created_total', counters.ordersCreated],
+        ['lastbite_orders_paid_total', counters.ordersPaid],
+        ['lastbite_orders_picked_up_total', counters.ordersPickedUp],
+        ['lastbite_orders_cancelled_total', counters.ordersCancelled],
+        ['lastbite_orders_expired_total', counters.ordersExpired],
+        ['lastbite_ai_requests_total', counters.aiRequestsTotal],
+        ['lastbite_ai_fallbacks_total', counters.aiFallbackTotal],
+        ['lastbite_auth_failures_total', counters.authFailuresTotal],
+        ['lastbite_auth_lockouts_total', counters.authLockoutsTotal]
       ];
       for (const [metric, value] of scalarCounters) {
         lines.push(`# TYPE ${metric} counter`);

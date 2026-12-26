@@ -84,7 +84,7 @@ export function createOrgRoutes({ orgService, analyticsService, auditService, we
   router.get('/orders/export', authMiddleware.requirePermission('orders:read'), (req, res, next) => {
     try {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="lastplate-orders-${req.auth.activeOrg.slug}.csv"`);
+      res.setHeader('Content-Disposition', `attachment; filename="lastbite-orders-${req.auth.activeOrg.slug}.csv"`);
       analyticsService.streamOrdersCsv(req.auth.activeOrg.id, (chunk) => res.write(chunk));
       res.end();
     } catch (error) {

@@ -1,6 +1,7 @@
 .git
 .github
 .env*
+lastbite.db*
 lastplate.db*
 node_modules
 test

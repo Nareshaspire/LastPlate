@@ -1,6 +1,6 @@
 {
-  "name": "LastPlate — Good Food, Found Before Closing",
-  "short_name": "LastPlate",
+  "name": "LastBite — Good Food, Found Before Closing",
+  "short_name": "LastBite",
   "description": "Rescue fresh surplus food from your favourite local bakeries and cafés before closing time.",
   "start_url": "/",
   "display": "standalone",

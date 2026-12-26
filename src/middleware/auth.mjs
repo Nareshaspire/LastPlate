@@ -48,7 +48,7 @@ export function createAuthMiddleware({ db }) {
           user: {
             id: keyRecord.created_by_user_id || null,
             name: `${keyRecord.org_name} (API Key)`,
-            email: `apikey+${keyRecord.key_prefix}@lastplate.local`,
+            email: `apikey+${keyRecord.key_prefix}@lastbite.local`,
             platformRole: 'user'
           },
           activeOrg: {

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: lastplate
+    name: lastbite
     env: node
     plan: starter
     region: oregon
@@ -8,14 +8,14 @@ services:
     startCommand: npm start
     healthCheckPath: /api/health/ready
     disk:
-      name: lastplate-data
+      name: lastbite-data
       mountPath: /var/data
       sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
       - key: DATABASE_PATH
-        value: /var/data/lastplate.db
+        value: /var/data/lastbite.db
       - key: SESSION_SECRET
         generateValue: true
       - key: TRUST_PROXY

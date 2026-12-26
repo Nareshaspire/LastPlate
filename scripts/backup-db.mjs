@@ -6,7 +6,7 @@ import { loadConfig } from '../src/config/env.mjs';
 const config = loadConfig();
 const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
 const targetArg = process.argv[2];
-const backupPath = resolve(targetArg || `${dirname(config.databasePath)}/backups/lastplate-${timestamp}.db`);
+const backupPath = resolve(targetArg || `${dirname(config.databasePath)}/backups/lastbite-${timestamp}.db`);
 
 mkdirSync(dirname(backupPath), { recursive: true });
 

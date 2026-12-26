@@ -5,7 +5,7 @@ import { slugify } from '../lib/validators.mjs';
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MINUTES = 15;
-const DUMMY_PASSWORD_HASH = bcrypt.hashSync('lastplate-timing-guard-dummy-password', 10);
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('lastbite-timing-guard-dummy-password', 10);
 
 export const signupSchema = z.object({
   name: z.string().trim().min(2).max(120),

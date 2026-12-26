@@ -58,7 +58,7 @@ const createWebhookSchema = z.object({
 
 export function createOrgService({ db, audit, config = {} }) {
   const isProduction = Boolean(config.isProduction);
-  const encryptionKey = config.webhookEncryptionKeys?.[0] || config.sessionSecrets?.[0] || 'webhook-v1:lastplate-dev-session-secret-change-me';
+  const encryptionKey = config.webhookEncryptionKeys?.[0] || config.sessionSecrets?.[0] || 'webhook-v1:lastbite-dev-session-secret-change-me';
 
   function countOtherActiveOwners(organizationId, excludeMemberId) {
     return Number(db.prepare(`

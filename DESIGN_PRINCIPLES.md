@@ -1,10 +1,10 @@
-# LastPlate UI Design Principles
+# LastBite UI Design Principles
 
 > *"To design is much more than simply to assemble, to order, or even to edit; it is to add value and meaning, to illuminate, to simplify, to clarify, to modify, to dignify, to dramatize, to persuade, and perhaps even to amuse."* — Paul Rand
 
-LastPlate's interface is guided by Joshua Porter's *Principles of User Interface Design*. Use this checklist when modifying `public/`.
+LastBite's interface is guided by Joshua Porter's *Principles of User Interface Design*. Use this checklist when modifying `public/`.
 
-| Principle | How LastPlate Applies It |
+| Principle | How LastBite Applies It |
 |---|---|
 | **Clarity is job #1** | One clear value proposition above the fold, plain-language copy, predictable outcomes before clicking. |
 | **Interfaces exist to enable interaction** | Every control helps shoppers rescue food or merchants move surplus quickly; no decorative chrome for its own sake. |
@@ -28,13 +28,13 @@ LastPlate's interface is guided by Joshua Porter's *Principles of User Interface
 
 ---
 
-# LastPlate Product Design Principles
+# LastBite Product Design Principles
 
 > *"The details are not the details. They make the design."* — Charles Eames
 
 Use these product principles alongside the UI rubric above when deciding **what to build, what to cut, and what counts as shippable**.
 
-| Principle | What It Means for LastPlate |
+| Principle | What It Means for LastBite |
 |---|---|
 | **Usefulness is job #1** | Every release must measurably help a shopper rescue a meal before closing or a merchant turn closing-hour waste into cash. |
 | **The experience is the product** | Discovery, honest dietary/allergen info, pickup-code verification, the chime at the counter, and the food inside the bag are *one* product. |

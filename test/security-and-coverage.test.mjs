@@ -462,8 +462,8 @@ test('Webhook delivery signs HMAC payload, uses redirect: error, and blocks SSRF
     assert.equal(capturedRequests[0].init.redirect, 'error');
 
     const headers = capturedRequests[0].init.headers;
-    const ts = headers['x-lastplate-timestamp'];
-    const sigHeader = headers['x-lastplate-signature'];
+    const ts = headers['x-lastbite-timestamp'];
+    const sigHeader = headers['x-lastbite-signature'];
     const expectedSig = signWebhookPayload(signingSecret, ts, capturedRequests[0].init.body);
     assert.equal(sigHeader, `t=${ts},v1=${expectedSig}`);
   } finally {
@@ -1184,7 +1184,7 @@ test('Defense-in-depth regressions: logger redaction, prod webhook fail-safe, im
     const csvRes = await realFetch(`${baseUrl}/api/org/orders/export`, { headers: { cookie } });
     assert.equal(csvRes.status, 200);
     const disposition = csvRes.headers.get('content-disposition') || '';
-    assert.match(disposition, /^attachment; filename="lastplate-orders-[a-z0-9-]+\.csv"$/);
+    assert.match(disposition, /^attachment; filename="lastbite-orders-[a-z0-9-]+\.csv"$/);
     const csvText = await csvRes.text();
     assert.ok(csvText.includes("'=CMD|"));
   } finally {

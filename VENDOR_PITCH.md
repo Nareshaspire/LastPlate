@@ -1,4 +1,4 @@
-# LastPlate 🌿 — 5-Minute Vendor Pitch & Partner Playbook
+# LastBite 🌿 — 5-Minute Vendor Pitch & Partner Playbook
 
 A structured, conversational pitch script tailored for local bakery owners, cafe managers, restaurants, and grocers to turn end-of-day surplus into recovered margin and new foot traffic.
 
@@ -25,11 +25,11 @@ A structured, conversational pitch script tailored for local bakery owners, cafe
 
 ### Minute 1:00 – 2:00: The Math & The Opportunity
 
-> "That’s why we built **LastPlate**. 
+> "That’s why we built **LastBite**. 
 >
-> LastPlate is a local marketplace connecting nearby residents with your end-of-day surplus. We never ask you to discount your regular menu during normal business hours—your lunch rush still pays full price.
+> LastBite is a local marketplace connecting nearby residents with your end-of-day surplus. We never ask you to discount your regular menu during normal business hours—your lunch rush still pays full price.
 >
-> Instead, 30 minutes before closing, you group whatever is left into a **'Surprise Bag'** or **'LastPlate Bundle'** at a 50% to 70% discount. 
+> Instead, 30 minutes before closing, you group whatever is left into a **'Surprise Bag'** or **'LastBite Bundle'** at a 50% to 70% discount. 
 > 
 > Let's look at the simple math:
 > - Sell just **4 surplus bags an evening at $7 each** = **$28/day**.
@@ -56,7 +56,7 @@ A structured, conversational pitch script tailored for local bakery owners, cafe
 
 > "Here is the biggest hidden benefit: **New foot traffic.**
 >
-> When customers walk through your front door to pick up their LastPlate bag:
+> When customers walk through your front door to pick up their LastBite bag:
 > - **Walk-ins create repeat-customer upside**—a hot latte, a bottle of juice, or a specialty dessert from your display fridge (we'll track actual add-on attach rate during the local pilot).
 > - They discover your shop for the first time. The student or young professional who rescues a $6 surprise box on a Tuesday night is the exact customer who comes back on Saturday morning to buy a full-priced brunch with their friends.
 > - And your brand is highlighted in the community as an eco-conscious, zero-waste business that cares about the neighborhood."
@@ -81,6 +81,6 @@ A structured, conversational pitch script tailored for local bakery owners, cafe
 | :--- | :--- |
 | **"Will this cannibalize my regular full-price customers?"** | *"Not at all. Pickups only happen in the final 30–60 minutes before closing, and items are packaged as surprise bags. Regular daytime customers who need specific items for lunch or dinner will never wait until 8:45 PM for an unpredictable leftover bag."* |
 | **"What if on some days I have zero food left over?"** | *"That’s great news! You only create a listing on days you actually have surplus. If you sell out at 5 PM, you do nothing. You have 100% control every day."* |
-| **"Do we have to deliver the food?"** | *"Never. LastPlate is 100% customer pickup. Customers walk into your shop to pick up their order, which saves you delivery fees and brings physical foot traffic."* |
+| **"Do we have to deliver the food?"** | *"Never. LastBite is 100% customer pickup. Customers walk into your shop to pick up their order, which saves you delivery fees and brings physical foot traffic."* |
 | **"What packaging do we need?"** | *"Whatever paper bags or boxes you already use for takeaway orders. No special packaging required."* |
 

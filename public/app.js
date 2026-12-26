@@ -108,8 +108,8 @@ async function shareListing(id) {
   const listing = state.listings.find((item) => String(item.id) === String(id));
   if (!listing) return;
   const shareData = {
-    title: `${listing.title} — LastPlate`,
-    text: `Just found ${listing.title} at ${listing.shop} for ${money(listing.price)} (save ${listing.discountPercent || 50}%) before closing on LastPlate!`,
+    title: `${listing.title} — LastBite`,
+    text: `Just found ${listing.title} at ${listing.shop} for ${money(listing.price)} (save ${listing.discountPercent || 50}%) before closing on LastBite!`,
     url: `${window.location.origin}#${listing.id}`
   };
   try {
@@ -167,8 +167,8 @@ function setUserLocation(location, { persist = true } = {}) {
     : null;
   if (persist) {
     try {
-      if (state.userLocation) localStorage.setItem('lastplate_user_location', JSON.stringify(state.userLocation));
-      else localStorage.removeItem('lastplate_user_location');
+      if (state.userLocation) localStorage.setItem('lastbite_user_location', JSON.stringify(state.userLocation));
+      else localStorage.removeItem('lastbite_user_location');
     } catch (error) {
       console.warn('Could not persist user location:', error);
     }
@@ -178,7 +178,7 @@ function setUserLocation(location, { persist = true } = {}) {
 
 function loadUserLocation() {
   try {
-    const saved = localStorage.getItem('lastplate_user_location');
+    const saved = localStorage.getItem('lastbite_user_location');
     if (!saved) return;
     const parsed = JSON.parse(saved);
     const lat = toFiniteCoord(parsed?.lat);
@@ -363,7 +363,7 @@ function checkActiveDropAlerts() {
   const activeMatching = state.listings.filter((l) => favs.includes(l.shop) && Number(l.quantity) > 0);
   if (!activeMatching.length) return;
   const uniqueShops = [...new Set(activeMatching.map((l) => l.shop))];
-  const dropToastKey = `lastplate_drop_alert_seen_${new Date().toDateString()}`;
+  const dropToastKey = `lastbite_drop_alert_seen_${new Date().toDateString()}`;
   if (!sessionStorage.getItem(dropToastKey)) {
     sessionStorage.setItem(dropToastKey, 'true');
     setTimeout(() => notify(`🔔 Drop Alert: ${uniqueShops.join(', ')} has fresh surplus available right now!`), 1500);
@@ -863,9 +863,9 @@ async function renderMyPickups() {
   document.querySelector('#share-my-impact-btn')?.addEventListener('click', async () => {
     const totalMeals = pickups.reduce((acc, t) => acc + (Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : 0), 0);
     const co2Factor = Number(state.config?.co2KgPerMeal ?? 2.45);
-    const text = `I've rescued ${totalMeals} meals and kept ${(totalMeals * co2Factor).toFixed(1)} kg of CO₂ out of landfills using LastPlate! 🌱`;
+    const text = `I've rescued ${totalMeals} meals and kept ${(totalMeals * co2Factor).toFixed(1)} kg of CO₂ out of landfills using LastBite! 🌱`;
     try {
-      if (navigator.share) await navigator.share({ title: 'My LastPlate Impact', text, url: window.location.origin });
+      if (navigator.share) await navigator.share({ title: 'My LastBite Impact', text, url: window.location.origin });
       else {
         await navigator.clipboard.writeText(`${text} ${window.location.origin}`);
         notify('Your eco-impact badge copied to clipboard!');
@@ -902,10 +902,10 @@ function renderAboutUs() {
   state.selected = null;
   drawerContent.innerHTML = `
     <div class="about-drawer-head">
-      <img src="/images/logo.webp" alt="LastPlate" width="103" height="84" style="max-height: 84px; width: auto; display: block; margin: 0 0 16px;">
+      <img src="/images/logo.webp" alt="LastBite" width="103" height="84" style="max-height: 84px; width: auto; display: block; margin: 0 0 16px;">
       <div class="eyebrow"><span class="eyebrow-dot"></span> OUR STORY & MISSION</div>
       <h2 id="drawer-title">Good food deserves another day.</h2>
-      <p class="about-tagline">LastPlate is a neighborhood food rescue platform connecting hungry locals with beloved bakeries and cafés before closing time.</p>
+      <p class="about-tagline">LastBite is a neighborhood food rescue platform connecting hungry locals with beloved bakeries and cafés before closing time.</p>
     </div>
     <div class="about-hero-card">
       <div class="about-stat-row">
@@ -916,9 +916,9 @@ function renderAboutUs() {
       <p style="margin:8px 0 0;font-size:11.5px;color:var(--muted);text-align:center;">*Illustrative demo metrics. Live per-organization totals appear in the Merchant Console.</p>
     </div>
     <div class="about-section">
-      <h3>Why we started LastPlate</h3>
+      <h3>Why we started LastBite</h3>
       <p>Every single evening across Toronto, bakers and café cooks pull delicious sourdough loaves, butter croissants, sandwiches, and salads off the shelves simply because tomorrow needs a fresh kind of attention.</p>
-      <p>Meanwhile, food costs keep rising. We built LastPlate to make rescue as easy as picking up an afternoon snack: shops list their extra bundles in 2 minutes, and neighbors collect them at a fair price instead of letting good food go to waste.</p>
+      <p>Meanwhile, food costs keep rising. We built LastBite to make rescue as easy as picking up an afternoon snack: shops list their extra bundles in 2 minutes, and neighbors collect them at a fair price instead of letting good food go to waste.</p>
     </div>
     <div class="about-values">
       <div class="about-value-item"><span class="value-icon">🥐</span><div><h4>Made fresh today</h4><p>Every bundle was prepared that morning or afternoon by the local shop you already know.</p></div></div>
@@ -927,8 +927,8 @@ function renderAboutUs() {
     </div>
     <div class="about-contact-card">
       <h4>Have a favorite bakery or question?</h4>
-      <p>We’d love to hear from you or help your favorite neighborhood spot join LastPlate.</p>
-      <a href="mailto:hello@lastplate.local" class="button button-dark" style="width:100%; justify-content:center; margin-top:10px;">Say hello <span>✉</span></a>
+      <p>We’d love to hear from you or help your favorite neighborhood spot join LastBite.</p>
+      <a href="mailto:hello@lastbite.local" class="button button-dark" style="width:100%; justify-content:center; margin-top:10px;">Say hello <span>✉</span></a>
     </div>`;
   openDrawer();
 }
@@ -1108,7 +1108,7 @@ window.addEventListener('offline', () => {
   updateOfflineStatus();
 });
 
-window.addEventListener('lastplate:offline', (event) => {
+window.addEventListener('lastbite:offline', (event) => {
   const detail = event.detail || {};
   const prevCached = state.listingsFromCache;
   state.isOffline = Boolean(detail.offline) || !navigator.onLine;

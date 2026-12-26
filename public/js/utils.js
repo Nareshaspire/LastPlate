@@ -33,10 +33,10 @@ export function makeIdempotencyKey(prefix = 'req') {
 
 export function getOrCreateClientId() {
   try {
-    let id = localStorage.getItem('lastplate_client_id');
+    let id = localStorage.getItem('lastbite_client_id');
     if (id && /^[a-zA-Z0-9_-]{12,128}$/.test(id)) return id;
     id = makeIdempotencyKey('lp_client');
-    localStorage.setItem('lastplate_client_id', id);
+    localStorage.setItem('lastbite_client_id', id);
     return id;
   } catch {
     return makeIdempotencyKey('lp_client');
@@ -67,12 +67,12 @@ export async function api(path, body, method = body ? 'POST' : 'GET', extraHeade
   try {
     response = await fetch(path, options);
 
-    const isOfflineCache = response.headers.get('X-LastPlate-Offline') === '1';
+    const isOfflineCache = response.headers.get('X-LastBite-Offline') === '1';
     if (typeof window !== 'undefined') {
       if (isOfflineCache) {
-        window.dispatchEvent(new CustomEvent('lastplate:offline', { detail: { offline: true, cached: true, path } }));
+        window.dispatchEvent(new CustomEvent('lastbite:offline', { detail: { offline: true, cached: true, path } }));
       } else if (response.ok && (path === '/api/listings' || path === '/api/config')) {
-        window.dispatchEvent(new CustomEvent('lastplate:offline', { detail: { offline: false, cached: false, path } }));
+        window.dispatchEvent(new CustomEvent('lastbite:offline', { detail: { offline: false, cached: false, path } }));
       }
     }
 

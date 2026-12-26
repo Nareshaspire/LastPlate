@@ -1,5 +1,5 @@
-const CACHE_NAME = 'lastplate-cache-v23';
-const API_CACHE_NAME = 'lastplate-api-v1';
+const CACHE_NAME = 'lastbite-cache-v23';
+const API_CACHE_NAME = 'lastbite-api-v1';
 const CACHEABLE_PUBLIC_API_PATHS = new Set(['/api/listings', '/api/config']);
 const STATIC_ASSETS = [
   '/',
@@ -96,7 +96,7 @@ self.addEventListener('fetch', (event) => {
                 });
               }
               const headers = new Headers(cachedResponse.headers);
-              headers.set('X-LastPlate-Offline', '1');
+              headers.set('X-LastBite-Offline', '1');
               const body = await cachedResponse.blob();
               return new Response(body, {
                 status: cachedResponse.status,

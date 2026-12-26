@@ -21,7 +21,7 @@ const authSecurity = [{ sessionCookie: [] }, { bearerApiKey: [] }, { headerApiKe
 const openApiSpec = {
   openapi: '3.1.0',
   info: {
-    title: 'LastPlate Enterprise API',
+    title: 'LastBite Enterprise API',
     version: '2.0.0',
     description: 'Multi-tenant surplus food marketplace API with RBAC, store management, transactional order reservations, signed checkout capture tokens, idempotency, encrypted HMAC webhooks, audit logs, and observability.'
   },
@@ -801,7 +801,7 @@ export function createDocsRoutes() {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LastPlate Enterprise API Reference</title>
+  <title>LastBite Enterprise API Reference</title>
   <link rel="stylesheet" href="/docs.css">
 </head>
 <body>

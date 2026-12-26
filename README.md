@@ -1,4 +1,4 @@
-# LastPlate 🌿
+# LastBite 🌿
 
 > **Primary Deployment Blueprint:** [render.yaml](file:///home/naresh/Desktop/LastPlate/render.yaml) (Render Starter with persistent SQLite disk).  
 > **Alternative Demo Deployment:** [lastplate-production.up.railway.app](https://lastplate-production.up.railway.app/) (see [DEPLOYMENT.md](file:///home/naresh/Desktop/LastPlate/DEPLOYMENT.md) for Railway, Fly.io, backups, rollback, and scaling triggers).  
@@ -55,7 +55,7 @@ stateDiagram-v2
 | **Concurrent `quantity: 1` oversell** | Atomic SQLite `UPDATE ... WHERE status = 'active' AND quantity >= ?` (`409` loser). |
 | **Mid-capture expiry / crash / refund race** | `'capturing'` and `'refund_pending'` state locks, `PayPal-Request-Id`, and webhook recovery via `custom_id`. |
 | **OpenAI outage or allergy query** | Hard safety refusal on allergy/medical prompts + deterministic local drafting and ranking fallbacks. |
-| **Spotty mobile connectivity** | Service Worker `lastplate-api-v1` network-first cache for public `/api/listings` & `/api/config` + `#offline-banner` + `Cached` pill. |
+| **Spotty mobile connectivity** | Service Worker `lastbite-api-v1` network-first cache for public `/api/listings` & `/api/config` + `#offline-banner` + `Cached` pill. |
 | **Outbound webhook SSRF** | 128-bit IPv6/NAT64/6to4/Teredo/IANA blocklist, trailing-dot stripping, `redirect: 'error'`, and AES-256-GCM encrypted secrets. |
 
 ## Core Capabilities
@@ -112,7 +112,7 @@ PAYPAL_WEBHOOK_ID=optional_paypal_webhook_id
 PAYPAL_ENV=sandbox
 CURRENCY=CAD
 PORT=3000
-DATABASE_PATH=./lastplate.db
+DATABASE_PATH=./lastbite.db
 SESSION_SECRET=a-long-random-secret
 WEBHOOK_ENCRYPTION_KEY=optional-dedicated-secret-for-webhook-encryption
 LOG_LEVEL=info

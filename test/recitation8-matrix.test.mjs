@@ -94,7 +94,7 @@ test('Unicode & international fixtures: signup slug, listing, order, CSV export,
     const csvRes = await realFetch(`${baseUrl}/api/org/orders/export`, { headers: { cookie } });
     assert.equal(csvRes.status, 200);
     const disp = csvRes.headers.get('content-disposition') || '';
-    assert.match(disp, /^attachment; filename="lastplate-orders-[a-z0-9-]+\.csv"$/);
+    assert.match(disp, /^attachment; filename="lastbite-orders-[a-z0-9-]+\.csv"$/);
     const csv = await csvRes.text();
     assert.ok(csv.includes('José Núñez / 大和'));
     assert.ok(csv.includes('Crème Brûlée Box 🥐'));

@@ -1,6 +1,6 @@
-# LastPlate — Production Deployment & Operations Guide
+# LastBite — Production Deployment & Operations Guide
 
-LastPlate is a container-ready, zero-build Node.js + SQLite application. The **primary, blueprint-backed deployment target is Render** (`render.yaml`). Railway and Fly.io remain supported single-node alternatives.
+LastBite is a container-ready, zero-build Node.js + SQLite application. The **primary, blueprint-backed deployment target is Render** (`render.yaml`). Railway and Fly.io remain supported single-node alternatives.
 
 ---
 
@@ -10,7 +10,7 @@ LastPlate is a container-ready, zero-build Node.js + SQLite application. The **p
 - **Plan:** `starter` (required for persistent disk support; Render's free tier wipes local SQLite on restart).
 - **Build Command:** `npm ci --omit=dev`
 - **Health Check Path:** `/api/health/ready`
-- **Persistent Disk:** `lastplate-data` (1 GB) mounted at `/var/data` with `DATABASE_PATH=/var/data/lastplate.db`
+- **Persistent Disk:** `lastbite-data` (1 GB) mounted at `/var/data` with `DATABASE_PATH=/var/data/lastbite.db`
 - **Generated Secrets & Proxy Config:** `SESSION_SECRET` (`generateValue: true`) and `TRUST_PROXY=true`
 
 ### Deploy via Blueprint
@@ -27,7 +27,7 @@ LastPlate is a container-ready, zero-build Node.js + SQLite application. The **p
 ## Option 2: Railway.app (Alternative Single-Node Host)
 
 A live hackathon/demo deployment may be hosted on Railway (`lastplate-production.up.railway.app`). To run production traffic on Railway:
-1. Mount a **Persistent Volume** (e.g., `/var/data`) and set `DATABASE_PATH=/var/data/lastplate.db`.
+1. Mount a **Persistent Volume** (e.g., `/var/data`) and set `DATABASE_PATH=/var/data/lastbite.db`.
 2. Set `NODE_ENV=production`, `SESSION_SECRET=<strong random value>`, `TRUST_PROXY=true`, and optional API keys.
 3. Configure the healthcheck path to `/api/health/ready`.
 
@@ -37,9 +37,9 @@ A live hackathon/demo deployment may be hosted on Railway (`lastplate-production
 
 Deploy using the multi-stage [`Dockerfile`](file:///home/naresh/Desktop/LastPlate/Dockerfile) (protected by [`.dockerignore`](file:///home/naresh/Desktop/LastPlate/.dockerignore)):
 ```bash
-fly launch --name lastplate
-fly volumes create lastplate_data --size 1
-fly secrets set SESSION_SECRET="$(openssl rand -hex 32)" TRUST_PROXY="true" DATABASE_PATH="/var/data/lastplate.db"
+fly launch --name lastbite
+fly volumes create lastbite_data --size 1
+fly secrets set SESSION_SECRET="$(openssl rand -hex 32)" TRUST_PROXY="true" DATABASE_PATH="/var/data/lastbite.db"
 fly deploy
 ```
 
@@ -52,20 +52,20 @@ Because SQLite runs in WAL mode (`busy_timeout = 5000`), never copy a live `.db`
 ### Backup (hot, online-safe)
 ```bash
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-sqlite3 /var/data/lastplate.db ".backup '/var/data/backups/lastplate-${TIMESTAMP}.db'"
+sqlite3 /var/data/lastbite.db ".backup '/var/data/backups/lastbite-${TIMESTAMP}.db'"
 # or without sqlite3 CLI:
-node -e "import('better-sqlite3').then(({ default: DB }) => { const db = new DB('/var/data/lastplate.db', { readonly: true }); db.exec(\"VACUUM INTO '/var/data/backups/lastplate-${TIMESTAMP}.db'\"); db.close(); })"
+node -e "import('better-sqlite3').then(({ default: DB }) => { const db = new DB('/var/data/lastbite.db', { readonly: true }); db.exec(\"VACUUM INTO '/var/data/backups/lastbite-${TIMESTAMP}.db'\"); db.close(); })"
 ```
 Verify integrity of the snapshot:
 ```bash
-sqlite3 "/var/data/backups/lastplate-${TIMESTAMP}.db" "PRAGMA integrity_check;"
+sqlite3 "/var/data/backups/lastbite-${TIMESTAMP}.db" "PRAGMA integrity_check;"
 ```
 Ship backup artifacts off-disk (e.g., encrypted S3/GCS/R2 bucket) daily and retain at least 30 days.
 
 ### Restore
-1. Scale down or stop the web service so no process holds `/var/data/lastplate.db` open.
-2. Move the current files aside (`lastplate.db`, `lastplate.db-wal`, `lastplate.db-shm`) — do **not** leave stale `-wal`/`-shm` files behind.
-3. Copy the verified backup into `/var/data/lastplate.db`.
+1. Scale down or stop the web service so no process holds `/var/data/lastbite.db` open.
+2. Move the current files aside (`lastbite.db`, `lastbite.db-wal`, `lastbite.db-shm`) — do **not** leave stale `-wal`/`-shm` files behind.
+3. Copy the verified backup into `/var/data/lastbite.db`.
 4. Start the service and verify `GET /api/health/ready` returns `200` with the expected `schemaVersion`.
 
 ---
@@ -86,7 +86,7 @@ Ship backup artifacts off-disk (e.g., encrypted S3/GCS/R2 bucket) daily and reta
 
 ## Multi-Replica Scaling Trigger (Postgres + Redis)
 
-LastPlate is intentionally a single-node SQLite deployment today. Migrate before running **more than 1 replica**:
+LastBite is intentionally a single-node SQLite deployment today. Migrate before running **more than 1 replica**:
 
 | Trigger | Component to Replace | Target Architecture |
 |---|---|---|

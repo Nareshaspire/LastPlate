@@ -2,7 +2,7 @@ import { api } from './utils.js';
 
 export function getBuyerPickups() {
   try {
-    const data = localStorage.getItem('lastplate_pickups');
+    const data = localStorage.getItem('lastbite_pickups');
     return data ? JSON.parse(data) : [];
   } catch {
     return [];
@@ -14,7 +14,7 @@ export function saveBuyerPickup(order) {
     const list = getBuyerPickups();
     const filtered = list.filter((item) => item.pickupCode !== order.pickupCode);
     filtered.unshift(order);
-    localStorage.setItem('lastplate_pickups', JSON.stringify(filtered.slice(0, 30)));
+    localStorage.setItem('lastbite_pickups', JSON.stringify(filtered.slice(0, 30)));
   } catch (e) {
     console.error('Could not save pickup to localStorage:', e);
   }
@@ -38,7 +38,7 @@ export async function syncBuyerPickups() {
         rating: o.rating != null ? Number(o.rating) : null,
         createdAt: o.createdAt
       }));
-      localStorage.setItem('lastplate_pickups', JSON.stringify(normalized));
+      localStorage.setItem('lastbite_pickups', JSON.stringify(normalized));
       return normalized;
     }
   } catch {
@@ -49,7 +49,7 @@ export async function syncBuyerPickups() {
 
 export function getFavoriteShops() {
   try {
-    const data = localStorage.getItem('lastplate_favorite_shops');
+    const data = localStorage.getItem('lastbite_favorite_shops');
     return data ? JSON.parse(data) : [];
   } catch {
     return [];
@@ -58,7 +58,7 @@ export function getFavoriteShops() {
 
 export function setFavoriteShops(shops) {
   try {
-    localStorage.setItem('lastplate_favorite_shops', JSON.stringify(shops));
+    localStorage.setItem('lastbite_favorite_shops', JSON.stringify(shops));
   } catch {
     // Ignore storage quota errors
   }

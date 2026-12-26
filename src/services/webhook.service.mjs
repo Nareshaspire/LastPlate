@@ -30,7 +30,7 @@ export function createWebhookService({ db, config = {}, logger, metrics, lookupI
   if (isProduction && !configuredKeys) {
     throw new Error('Webhook encryption key or session secret must be configured in production.');
   }
-  const encryptionKeys = configuredKeys || ['webhook-v1:lastplate-dev-session-secret-change-me'];
+  const encryptionKeys = configuredKeys || ['webhook-v1:lastbite-dev-session-secret-change-me'];
 
   function computeNextRetry(attempt) {
     if (attempt >= MAX_ATTEMPTS) return { status: 'dead', nextRetryAt: null };
@@ -56,10 +56,10 @@ export function createWebhookService({ db, config = {}, logger, metrics, lookupI
       const signature = signWebhookPayload(signingSecret, timestamp, rawBody);
       const requestHeaders = {
         'content-type': 'application/json',
-        'x-lastplate-event': eventType,
-        'x-lastplate-timestamp': timestamp,
-        'x-lastplate-signature': `t=${timestamp},v1=${signature}`,
-        'x-lastplate-attempt': String(attempt)
+        'x-lastbite-event': eventType,
+        'x-lastbite-timestamp': timestamp,
+        'x-lastbite-signature': `t=${timestamp},v1=${signature}`,
+        'x-lastbite-attempt': String(attempt)
       };
 
       let response;

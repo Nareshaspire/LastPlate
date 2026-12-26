@@ -7,9 +7,9 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="LastPlate">
-  <meta name="description" content="Rescue fresh surplus food from local bakeries and cafés before closing time at discounted prices with LastPlate.">
-  <title>LastPlate — good food, found before closing</title>
+  <meta name="apple-mobile-web-app-title" content="LastBite">
+  <meta name="description" content="Rescue fresh surplus food from local bakeries and cafés before closing time at discounted prices with LastBite.">
+  <title>LastBite — good food, found before closing</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="apple-touch-icon" href="/favicon.png">
@@ -28,12 +28,12 @@
 <body>
   <header class="topbar">
     <div class="topbar-container">
-      <a class="brand" href="/" aria-label="LastPlate home">
+      <a class="brand" href="/" aria-label="LastBite home">
         <picture>
           <source media="(max-width: 420px)" srcset="/images/logo-icon-96.webp" type="image/webp">
           <source media="(max-width: 420px)" srcset="/images/logo-icon.png" type="image/png">
           <source srcset="/images/logo-horizontal.webp" type="image/webp">
-          <img class="brand-logo-img" src="/images/logo-horizontal.png" alt="LastPlate" width="161" height="42">
+          <img class="brand-logo-img" src="/images/logo-horizontal.png" alt="LastBite" width="161" height="42">
         </picture>
       </a>
       <nav class="main-nav" aria-label="Main navigation">
@@ -54,7 +54,7 @@
   <main>
     <noscript>
       <div class="noscript-banner" role="alert">
-        LastPlate needs JavaScript enabled to browse live surplus bundles, map locations, and reserve pickups. You can still view the <a href="/api/listings">JSON catalog</a> or <a href="/api/docs">API docs</a>.
+        LastBite needs JavaScript enabled to browse live surplus bundles, map locations, and reserve pickups. You can still view the <a href="/api/listings">JSON catalog</a> or <a href="/api/docs">API docs</a>.
       </div>
     </noscript>
     <div class="offline-banner hidden" id="offline-banner" role="status" aria-live="polite">
@@ -62,7 +62,7 @@
       <button type="button" class="offline-retry-btn" id="offline-retry-btn">Retry</button>
     </div>
     <div class="sw-update-banner hidden" id="sw-update-banner" role="status" aria-live="polite">
-      <span>A new version of LastPlate is ready.</span>
+      <span>A new version of LastBite is ready.</span>
       <button type="button" class="offline-retry-btn" id="sw-reload-btn">Reload</button>
     </div>
     <section class="hero" id="discover">
@@ -104,7 +104,7 @@
       </div>
       <form class="ai-discovery" id="ai-search-form">
         <div class="ai-discovery-icon">✳</div>
-        <div class="ai-discovery-copy"><label for="ai-query">Looking for something in particular?</label><span>Ask in your own words and LastPlate will find a good match.</span></div>
+        <div class="ai-discovery-copy"><label for="ai-query">Looking for something in particular?</label><span>Ask in your own words and LastBite will find a good match.</span></div>
         <input id="ai-query" name="query" placeholder="e.g. A vegetarian bite under $8 before 6:30" maxlength="500" autocomplete="off" required>
         <button type="submit" id="ai-search-button">Find my match <span>↗</span></button>
         <div class="ai-prompt-chips">
@@ -177,13 +177,13 @@
     </section>
   </main>
   <footer>
-    <a class="brand footer-brand" href="/" aria-label="LastPlate home">
+    <a class="brand footer-brand" href="/" aria-label="LastBite home">
       <picture>
         <source srcset="/images/logo-horizontal.webp" type="image/webp">
-        <img class="brand-logo-img" src="/images/logo-horizontal.png" alt="LastPlate" width="138" height="36" loading="lazy">
+        <img class="brand-logo-img" src="/images/logo-horizontal.png" alt="LastBite" width="138" height="36" loading="lazy">
       </picture>
     </a>
-    <span>Good food goes again. © 2026 LastPlate</span>
+    <span>Good food goes again. © 2026 LastBite</span>
     <div class="footer-links">
       <a href="#how" class="footer-link">How it works</a>
       <a href="#about" class="footer-link" id="open-about">A little about us ↗</a>

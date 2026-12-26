@@ -486,7 +486,7 @@ test('Production refuses default SESSION_SECRET; AI draft and metrics enforce RB
   });
   assert.equal(promAdmin.status, 200);
   const promText = await promAdmin.text();
-  assert.match(promText, /lastplate_http_requests_total/);
+  assert.match(promText, /lastbite_http_requests_total/);
 
   // Logout clears connect.sid cookie
   const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {

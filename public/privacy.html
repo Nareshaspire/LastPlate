@@ -4,18 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#29503b">
-  <meta name="description" content="LastPlate privacy policy covering location data, cookies, pickup orders, ratings, and payment processing.">
-  <title>Privacy Policy — LastPlate</title>
+  <meta name="description" content="LastBite privacy policy covering location data, cookies, pickup orders, ratings, and payment processing.">
+  <title>Privacy Policy — LastBite</title>
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-container">
-      <a class="brand" href="/" aria-label="LastPlate home">
+      <a class="brand" href="/" aria-label="LastBite home">
         <picture>
           <source srcset="/images/logo-horizontal.webp" type="image/webp">
-          <img class="brand-logo-img" src="/images/logo-horizontal.png" alt="LastPlate" width="161" height="42">
+          <img class="brand-logo-img" src="/images/logo-horizontal.png" alt="LastBite" width="161" height="42">
         </picture>
       </a>
       <nav class="main-nav" aria-label="Legal navigation">
@@ -27,24 +27,24 @@
 
   <main class="legal-page">
     <div class="eyebrow"><span class="eyebrow-dot"></span> PRIVACY POLICY</div>
-    <h1>Your privacy on LastPlate</h1>
+    <h1>Your privacy on LastBite</h1>
     <p class="legal-updated">Last updated: December 24, 2026</p>
 
     <section class="legal-section">
       <h2>1. Information We Collect</h2>
       <ul>
-        <li><strong>Location data (optional):</strong> If you click <em>Use my location</em> or enter a postal code, your coordinates or postal area are used in your browser to sort nearby shops by distance and stored locally in <code>localStorage</code>. LastPlate does not continuously track your location in the background.</li>
+        <li><strong>Location data (optional):</strong> If you click <em>Use my location</em> or enter a postal code, your coordinates or postal area are used in your browser to sort nearby shops by distance and stored locally in <code>localStorage</code>. LastBite does not continuously track your location in the background.</li>
         <li><strong>Buyer pickup records:</strong> When you reserve a bundle, we store the order details (listing, quantity, total, pickup code, status, and optional post-pickup rating) linked to a signed, HTTP-only guest cookie (<code>__Host-lp.guest</code> in production).</li>
         <li><strong>Shop favourites &amp; offline cache:</strong> Followed shops and recent pickup passes may be mirrored in browser storage and cached by the service worker for offline counter access.</li>
         <li><strong>Merchant accounts:</strong> Merchants provide name, email, hashed password (bcrypt), organization/store details, and optional webhook URLs (webhook secrets are encrypted at rest).</li>
-        <li><strong>Payments:</strong> Online payments are processed by PayPal when enabled. LastPlate never receives or stores your card number or bank credentials.</li>
+        <li><strong>Payments:</strong> Online payments are processed by PayPal when enabled. LastBite never receives or stores your card number or bank credentials.</li>
         <li><strong>AI search &amp; draft text:</strong> Queries you enter into the AI match box or seller drafting helper are sent to our server (and, when configured, to OpenAI) solely to match listings or generate draft copy.</li>
       </ul>
     </section>
 
     <section class="legal-section">
       <h2>2. Cookies &amp; Browser Storage</h2>
-      <p>LastPlate uses strictly necessary cookies and local storage:</p>
+      <p>LastBite uses strictly necessary cookies and local storage:</p>
       <ul>
         <li><code>__Host-lp.sid</code> (production) / <code>connect.sid</code> (dev): HTTP-only session cookie for signed-in merchants.</li>
         <li><code>__Host-lp.guest</code> (production) / <code>lp.guest</code> (dev): signed HTTP-only cookie that scopes your pickup passes, ratings, and followed shops without requiring an account.</li>
@@ -68,11 +68,11 @@
       <p>Production traffic is served over HTTPS with strict Content Security Policy headers, HTTP-only <code>SameSite</code> cookies, bcrypt password hashing, AES-256-GCM encryption for stored webhook secrets, and role-based tenant isolation.</p>
     </section>
 
-    <p class="legal-back"><a class="button button-outline" href="/">← Back to LastPlate</a></p>
+    <p class="legal-back"><a class="button button-outline" href="/">← Back to LastBite</a></p>
   </main>
 
   <footer>
-    <span>Good food goes again. © 2026 LastPlate</span>
+    <span>Good food goes again. © 2026 LastBite</span>
     <div class="footer-links">
       <a href="/" class="footer-link">Discover</a>
       <a href="/terms.html" class="footer-link">Terms of Service</a>

@@ -58,7 +58,7 @@ export function createAiService({ db, config, logger, metrics }) {
           model: config.openaiModel,
           instructions,
           input: promptInput,
-          text: { format: { type: 'json_schema', name: 'lastplate_listing', strict: true, schema } }
+          text: { format: { type: 'json_schema', name: 'lastbite_listing', strict: true, schema } }
         })
       });
 
@@ -79,7 +79,7 @@ export function createAiService({ db, config, logger, metrics }) {
             { role: 'system', content: instructions },
             { role: 'user', content: promptInput }
           ],
-          response_format: { type: 'json_schema', json_schema: { name: 'lastplate_listing', strict: true, schema } }
+          response_format: { type: 'json_schema', json_schema: { name: 'lastbite_listing', strict: true, schema } }
         })
       });
 
@@ -127,12 +127,12 @@ export function createAiService({ db, config, logger, metrics }) {
     metrics?.increment('aiRequestsTotal');
     const cleanedQuery = String(query || '').trim().slice(0, 500);
     if (!cleanedQuery) {
-      throw new ValidationError('Tell LastPlate what you are looking for.');
+      throw new ValidationError('Tell LastBite what you are looking for.');
     }
 
     if (/allerg|anaphyl|celiac|coeliac/i.test(cleanedQuery)) {
       throw new ValidationError(
-        'For allergy or medical dietary needs, review the shop’s ingredient details and contact the shop directly. LastPlate’s AI cannot verify food safety.'
+        'For allergy or medical dietary needs, review the shop’s ingredient details and contact the shop directly. LastBite’s AI cannot verify food safety.'
       );
     }
 
@@ -193,7 +193,7 @@ export function createAiService({ db, config, logger, metrics }) {
       required: ['message', 'recommendations']
     };
 
-    const instructions = 'You are LastPlate, a concise local surplus-food discovery assistant. Match the shopper request to at most three available bundles in the supplied catalog. Recommend only items that exist in the catalog.';
+    const instructions = 'You are LastBite, a concise local surplus-food discovery assistant. Match the shopper request to at most three available bundles in the supplied catalog. Recommend only items that exist in the catalog.';
     const promptInput = JSON.stringify({ shopperRequest: cleanedQuery, availableBundles: catalog });
 
     try {
@@ -206,7 +206,7 @@ export function createAiService({ db, config, logger, metrics }) {
           model: config.openaiModel,
           instructions,
           input: promptInput,
-          text: { format: { type: 'json_schema', name: 'lastplate_recommendations', strict: true, schema } }
+          text: { format: { type: 'json_schema', name: 'lastbite_recommendations', strict: true, schema } }
         })
       });
 
@@ -224,7 +224,7 @@ export function createAiService({ db, config, logger, metrics }) {
               { role: 'system', content: instructions },
               { role: 'user', content: promptInput }
             ],
-            response_format: { type: 'json_schema', json_schema: { name: 'lastplate_recommendations', strict: true, schema } }
+            response_format: { type: 'json_schema', json_schema: { name: 'lastbite_recommendations', strict: true, schema } }
           })
         });
 

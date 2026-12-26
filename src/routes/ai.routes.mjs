@@ -11,7 +11,7 @@ const draftBodySchema = z.object({
 });
 
 const recommendBodySchema = z.object({
-  query: z.string().trim().min(1, 'Tell LastPlate what you are looking for.').max(500)
+  query: z.string().trim().min(1, 'Tell LastBite what you are looking for.').max(500)
 });
 
 export function createAiRoutes({ aiService, config, aiLimiter, authMiddleware }) {

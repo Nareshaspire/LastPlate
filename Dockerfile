@@ -1,4 +1,4 @@
-# Production Dockerfile for LastPlate (Node.js + SQLite)
+# Production Dockerfile for LastBite (Node.js + SQLite)
 FROM node:22-alpine AS builder
 
 WORKDIR /app
